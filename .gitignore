@@ -1,0 +1,23 @@
+# Segredos
+.env
+
+# Dados locais
+postgres_data/
+ollama_data/
+open_webui_data/
+nats_data/
+
+# Specs (se forem sensíveis)
+# specs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

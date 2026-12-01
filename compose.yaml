@@ -1,0 +1,261 @@
+# compose.yaml
+# Uso: podman compose --env-file .env -f compose.yaml up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-gpu: &gpu
+  devices:
+    - nvidia.com/gpu=all
+  environment:
+    - NVIDIA_VISIBLE_DEVICES=all
+    - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+services:
+  
+  # ──────────────────────────────────────────────
+  #  SearxNG
+  # ──────────────────────────────────────────────  
+  searxng:
+    image: searxng/searxng:latest
+    container_name: sdd-searxng
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./configurations/searxng:/etc/searxng:rw
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080/
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  POSTGRES + PGVECTOR (RAG)
+  # ──────────────────────────────────────────────
+  postgres:
+    image: docker.io/pgvector/pgvector:pg17
+    container_name: sdd-postgres
+    restart: unless-stopped
+    init: true
+    shm_size: "256mb"
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: >
+      postgres
+      -c shared_buffers=2GB
+      -c effective_cache_size=8GB
+      -c work_mem=64MB
+      -c max_connections=50
+      -c wal_buffers=16MB
+      -c checkpoint_completion_target=0.9
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  pgadmin
+  # ──────────────────────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: sdd-pgadmin
+    restart: unless-stopped
+    ports:
+      - "5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+      PGADMIN_CONFIG_MASTER_PASSWORD_ENABLED: "False"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./configurations/pgadmin_servers.json:/pgadmin4/servers.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+    networks: [sdd-net]
+    
+  # ──────────────────────────────────────────────
+  #  NATS JETSTREAM (mensageria / microserviços)
+  # ──────────────────────────────────────────────
+  nats:
+    image: docker.io/library/nats:2.10-alpine
+    container_name: sdd-nats
+    restart: unless-stopped
+    init: true
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "4222:4222"   # cliente (microserviços)
+      - "8222:8222"   # monitor
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "4222"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  OLLAMA (LLMs + embedding)
+  # ──────────────────────────────────────────────
+  ollama:
+    image: docker.io/ollama/ollama:latest
+    container_name: sdd-ollama
+    restart: unless-stopped
+    init: true
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-2}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-10m}
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-16384}
+      - OLLAMA_NUM_PARALLEL=1
+    <<: *gpu
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  OLLAMA INIT (Download automático dos modelos)
+  # ──────────────────────────────────────────────
+  ollama-init:
+    image: docker.io/ollama/ollama:latest
+    container_name: sdd-ollama-init
+    restart: "no"
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Conectado ao Ollama. Verificando e baixando modelos..."
+        ollama pull bge-m3
+        ollama pull devstral:24b
+        ollama pull qwen3-coder:30b
+        ollama pull qwen3.8:27b
+        echo "Modelos prontos!"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  OPEN WEBUI (UI central)
+  # ──────────────────────────────────────────────
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:cuda
+    container_name: sdd-openwebui
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${WEBUI_HOST_PORT:-3000}:8080"
+    volumes:
+      - open_webui_data:/app/backend/data
+      - ./specs:/app/backend/data/rags:ro      
+    environment:
+      # Força a leitura das variáveis abaixo em vez do cache no Postgres
+      - ENABLE_PERSISTENT_CONFIG=False
+
+      # LLM
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+
+      # DB & Vetores (Postgres + pgvector)
+      - DATABASE_URL=${DB_URL}
+      - VECTOR_DB=pgvector
+      - PGVECTOR_DB_URL=${PGVECTOR_URL}
+      - PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=1024
+
+      # RAG (Variáveis oficiais)
+      - RAG_EMBEDDING_ENGINE=${RAG_EMBEDDING_ENGINE:-ollama}
+      - RAG_EMBEDDING_MODEL=${RAG_EMBEDDING_MODEL:-bge-m3}
+      - RAG_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - CHUNK_SIZE=${CHUNK_SIZE:-4000}
+      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-400}
+      - RAG_TOP_K=${RAG_TOP_K:-8}
+      - ENABLE_RAG_HYBRID_SEARCH=True
+      - RAG_RELEVANCE_THRESHOLD=0.25
+      - RAG_SYSTEM_CONTEXT=True
+
+      # Preserva estrutura de títulos (#, ##) e blocos de código nas specs
+      - ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER=True
+      # Evita estourar os 16k de contexto da RTX 3090
+      - RAG_FULL_CONTEXT=False
+
+      # NATS
+      - NATS_URL=${NATS_URL}
+
+
+      # Busca Web (SearXNG)
+      - ENABLE_WEB_SEARCH=True
+      - WEB_SEARCH_ENGINE=searxng
+      - SEARXNG_QUERY_URL=${SEARXNG_QUERY_URL}
+      - WEB_SEARCH_RESULT_COUNT=5
+      - WEB_SEARCH_CONCURRENT_REQUESTS=10
+
+      # SerpApi (redundante com env_file, mas deixa o compose auto-documentado)
+      - SERPAPI_API_KEY=${SERPAPI_API_KEY}
+      
+      # Misc
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      - SCARF_NO_ANALYTICS=True
+      - DO_NOT_TRACK=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+      nats:
+        condition: service_started
+      searxng:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    networks: [sdd-net]
+
+volumes:
+  postgres_data:
+  ollama_data:
+  open_webui_data:
+  nats_data:
+  pgadmin_data:
+
+networks:
+  sdd-net:
+    driver: bridge
