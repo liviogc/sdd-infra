@@ -25,12 +25,12 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./configurations/searxng:/etc/searxng:rw
+      - ./configurations/searxng:/etc/searxng:rw,z
     environment:
       - SEARXNG_BASE_URL=http://localhost:8080/
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -63,7 +63,7 @@ services:
       -c checkpoint_completion_target=0.9
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro,z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -89,7 +89,7 @@ services:
       PGADMIN_CONFIG_MASTER_PASSWORD_ENABLED: "False"
     volumes:
       - pgadmin_data:/var/lib/pgadmin
-      - ./configurations/pgadmin_servers.json:/pgadmin4/servers.json:ro
+      - ./configurations/pgadmin_servers.json:/pgadmin4/servers.json:ro,z 
     depends_on:
       postgres:
         condition: service_healthy
@@ -111,7 +111,7 @@ services:
     volumes:
       - nats_data:/data
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "4222"]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/varz"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -172,6 +172,24 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
+  #  MCP PROXY - FILESYSTEM (mcpo)
+  # ──────────────────────────────────────────────
+  mcpo-filesystem:
+    image: ghcr.io/open-webui/mcpo:main
+    container_name: sdd-mcpo-filesystem
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./workspace:/workspace:rw,z
+    command: >  
+      --port 8000
+      --api-key "${MCPO_API_KEY}"
+      -- npx -y @modelcontextprotocol/server-filesystem /workspace
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
   #  OPEN WEBUI (UI central)
   # ──────────────────────────────────────────────
   open-webui:
@@ -183,7 +201,6 @@ services:
       - "${WEBUI_HOST_PORT:-3000}:8080"
     volumes:
       - open_webui_data:/app/backend/data
-      - ./specs:/app/backend/data/rags:ro      
     environment:
       # Força a leitura das variáveis abaixo em vez do cache no Postgres
       - ENABLE_PERSISTENT_CONFIG=False
@@ -216,6 +233,8 @@ services:
       # NATS
       - NATS_URL=${NATS_URL}
 
+      # MCP / External Tool Servers
+      - 'TOOL_SERVER_CONNECTIONS=[{"type": "openapi","url": "http://mcpo-filesystem:8000","spec_type": "url","spec": "","path": "openapi.json","auth_type": "bearer","key": "${MCPO_API_KEY}",    "config": { "enable": true },"info": {"id": "filesystem","name": "Workspace Filesystem","description": "Acesso aos arquivos locais em /workspace"}}]'
 
       # Busca Web (SearXNG)
       - ENABLE_WEB_SEARCH=True
@@ -227,6 +246,16 @@ services:
       # SerpApi (redundante com env_file, mas deixa o compose auto-documentado)
       - SERPAPI_API_KEY=${SERPAPI_API_KEY}
       
+      # OpenTelemetry
+      - ENABLE_OTEL=True
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_LOGS_EXPORTER=otlp
+      - OTEL_SERVICE_NAME=sdd-openwebui
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_SEMCONV_STABILITY_OPT_IN=genai
+
       # Misc
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       - SCARF_NO_ANALYTICS=True
@@ -240,6 +269,8 @@ services:
         condition: service_started
       searxng:
         condition: service_started
+      mcpo-filesystem:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 15s
@@ -249,12 +280,115 @@ services:
     logging: *default-logging
     networks: [sdd-net]
 
+  # ──────────────────────────────────────────────
+  #  OTEL COLLECTOR (gateway OTLP)
+  # ──────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.112.0
+    container_name: sdd-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otel/config.yaml"]
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "13133:13133" # otel http pprof (debug)
+    volumes:
+      - ./configurations/otel/config.yaml:/etc/otel/config.yaml:ro,z
+    environment:
+      OTEL_SERVICE_NAME: sdd-otel-collector
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  JAEGER (traces)
+  # ──────────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: sdd-jaeger
+    restart: unless-stopped
+    ports:
+      - "16686:16686"   # UI
+      - "14268:14268"   # OTLP (redundante, o collector envia)
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: memory
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  PROMETHEUS (métricas)
+  # ──────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.53.1
+    container_name: sdd-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configurations/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  GRAFANA (dashboards)
+  # ──────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: sdd-grafana
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./configurations/grafana/provisioning:/etc/grafana/provisioning:ro,z
+    depends_on:
+      - prometheus
+      - otel-collector
+    logging: *default-logging
+    networks: [sdd-net]
+
+  # ──────────────────────────────────────────────
+  #  litellm (Proxy LLM com OTel)
+  # ──────────────────────────────────────────────
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: sdd-litellm
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_SERVICE_NAME: sdd-litellm
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    entrypoint: ["/bin/sh", "-c"]
+    command: "litellm --config /etc/litellm/config.yaml --port 4000"
+    volumes:
+      - ./configurations/litellm/config.yaml:/etc/litellm/config.yaml:ro,z
+    depends_on:
+      - ollama
+      - otel-collector
+    logging: *default-logging
+    networks: [sdd-net]    
+
 volumes:
   postgres_data:
   ollama_data:
   open_webui_data:
   nats_data:
   pgadmin_data:
+  prometheus_data:
+  grafana_data:
 
 networks:
   sdd-net:
