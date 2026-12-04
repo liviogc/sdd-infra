@@ -1,0 +1,66 @@
+{
+  "id": "sdd",
+  "realm": "sdd",
+  "enabled": true,
+  "displayName": "SDD",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "defaultSignatureAlgorithm": "RS256",
+  "defaultRoles": ["user"],
+  "roles": {
+    "realm": [
+      { "name": "admin" },
+      { "name": "user" }
+    ]
+  },
+  "users": [
+    {
+      "username": "sdd-admin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "admin@sdd.local",
+      "firstName": "SDD",
+      "lastName": "Admin",
+      "credentials": [
+        { "type": "password", "value": "TroqueEstaSenha!", "temporary": false }
+      ],
+      "realmRoles": ["admin", "user"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "open-webui",
+      "name": "Open WebUI",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": ["http://localhost:3000"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"],
+      "optionalClientScopes": ["offline_access"]
+    },
+    {
+      "clientId": "sdd-services",
+      "name": "Microserviços SDD (NATS)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": ["+"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"],
+      "optionalClientScopes": ["offline_access"]
+    }
+  ]
+}

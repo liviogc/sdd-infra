@@ -46,26 +46,31 @@ The stack is composed of the following components:
 
 | Service | Image | Port | Purpose |
 |--------|-------|------|---------|
-| `open-webui` | `open-webui:main` | 3000 | Main UI for RAG and SDD functions |
-| `ollama` | `ollama:latest` | 11434 | Local LLM inference API |
-| `searxng` | `searxng:latest` | 8080 | Private web search engine |
-| `nats-monitor` | `nats-monitor` | 8222 | NATS monitoring UI |
-| `postgres` | `postgres:16-pgvector` | (internal) | Database with pgvector support |
-| `pgadmin` | `pgadmin4:9` | (internal) | PostgreSQL administration UI |
-| `nats` | `nats:2-alpine` | (internal) | Message broker (JetStream) |
-| `ollama-init` | `ollama:latest` | — | One-time model pull |
-| `backup` | `postgres:16-pgvector` | — | One-time backup
+| `open-webui` | `ghcr.io/open-webui/open-webui:cuda` | 3000 | Main UI for RAG and SDD functions |
+| `ollama` | `ollama/ollama:latest` | 11434 | Local LLM inference API |
+| `searxng` | `searxng/searxng:latest` | 8080 | Private web search engine |
+| `postgres` | `pgvector/pgvector:pg17` | (internal) | Database with pgvector support |
+| `pgadmin` | `dpage/pgadmin4:latest` | (internal) | PostgreSQL administration UI |
+| `nats` | `nats:2.10-alpine` | (internal) | Message broker (JetStream) |
+| `ollama-init` | `ollama/ollama:latest` | — | One-time model pull |
+| `mcpo-filesystem` | `ghcr.io/open-webui/mcpo:main` | 8000 | Filesystem access for Open WebUI |
+| `otel-collector` | `otel/opentelemetry-collector-contrib:0.112.0` | 4317, 4318 | OTLP gateway for observability |
+| `jaeger` | `jaegertracing/all-in-one:1.62.0` | 16686 | Traces visualization |
+| `prometheus` | `prom/prometheus:v2.53.1` | 9090 | Metrics collection |
+| `grafana` | `grafana/grafana:11.2.0` | 3001 | Dashboards for metrics |
+| `litellm` | `ghcr.io/berriai/litellm:main-latest` | 4000 | LLM proxy with OTel support |
+
 ### Service Details
 
 #### `postgres`
 - Uses PostgreSQL 16 with `pgvector` extension.
 - Extends with `vector`, `uuid-ossp`, and `pg_trgm` extensions.
 - Healthcheck configured to verify database readiness.
-- Volume: `pgdata`
+- Volume: `postgres_data`
 
 #### `pgadmin`
 - Admin UI for PostgreSQL.
-- Auto-imports server configuration from `configurations/pgadmin/servers.json`.
+- Auto-imports server configuration from `configurations/pgadmin_servers.json`.
 - Volume: `pgadmin_data`
 
 #### `ollama`
@@ -89,22 +94,48 @@ The stack is composed of the following components:
 
 #### `open-webui`
 - RAG-enabled UI for managing specs and executing SDD functions.
-- Mounts `functions/` and `specs/:ro` directories.
+- Mounts `functions/` and `workspace/specs/:ro` directories.
 - Uses 4 volumes:
-  - `webui_data`: main data
+  - `open_webui_data`: main data
   - `webui_storage`: file storage
   - `webui_cache`: cache files
   - `webui_vector_db`: vector database
 - Depends on: `postgres`, `ollama`, `searxng`
 
+#### `mcpo-filesystem`
+- Filesystem access for Open WebUI via Model Context Protocol.
+- Port: `8000`
+- Volume: `./workspace:/workspace:rw,z`
+
+#### `otel-collector`
+- OTLP gateway for observability.
+- Port: `4317`, `4318`
+
+#### `jaeger`
+- Traces visualization.
+- Port: `16686`
+
+#### `prometheus`
+- Metrics collection.
+- Port: `9090`
+
+#### `grafana`
+- Dashboards for metrics.
+- Port: `3001`
+
+#### `litellm`
+- LLM proxy with OTel support.
+- Port: `4000`
+
 ## Network Topology
 
-The stack uses a single bridge network named `sdd-network`, with services organized into layers:
+The stack uses a single bridge network named `sdd-net`, with services organized into layers:
 
 1. **Core Layer**: `postgres`, `nats`
-2. **Application Layer**: `open-webui`, `ollama`, `searxng`
-3. **Admin Layer**: `pgadmin`, `nats-monitor`
-4. **Maintenance Layer**: `backup`, `ollama-init`
+2. **Application Layer**: `open-webui`, `ollama`, `searxng`, `mcpo-filesystem`
+3. **Admin Layer**: `pgadmin` (Note: nats-monitor is not defined in compose.yaml)
+4. **Observability Layer**: `otel-collector`, `jaeger`, `prometheus`, `grafana`
+5. **Maintenance Layer**: `ollama-init`
 
 ## Persistence
 
@@ -112,14 +143,16 @@ The stack uses the following named volumes for persistence:
 
 | Volume | Purpose |
 |--------|---------|
-| `pgdata` | PostgreSQL data |
+| `postgres_data` | PostgreSQL data |
 | `pgadmin_data` | pgAdmin configuration and sessions |
 | `ollama_data` | Ollama models and data |
 | `nats_data` | NATS JetStream data |
-| `webui_data` | Open WebUI main data |
+| `open_webui_data` | Open WebUI main data |
 | `webui_storage` | File storage for Open WebUI |
 | `webui_cache` | Cache files for Open WebUI |
 | `webui_vector_db` | Vector database for Open WebUI |
+| `prometheus_data` | Prometheus metrics |
+| `grafana_data` | Grafana dashboards |
 
 ## Configuration
 
@@ -137,8 +170,11 @@ The `.env` file contains configuration variables for all services. It's git-igno
 | SearXNG | `SERPAPI_API_KEY` | API key for SerpApi (optional) |
 
 ### Configuration Files
-- `configurations/pgadmin/servers.json`: PostgreSQL server configuration for pgAdmin.
+- `configurations/pgadmin_servers.json`: PostgreSQL server configuration for pgAdmin.
 - `configurations/searxng/settings.yml`: SearXNG search engine settings.
+- `configurations/otel/config.yaml`: OpenTelemetry collector configuration.
+- `configurations/prometheus/prometheus.yml`: Prometheus metrics collection configuration.
+- `configurations/grafana/provisioning`: Grafana provisioning configuration.
 
 ### Initialization Scripts
 - `init-scripts/01-extensions.sql`: SQL script to initialize database extensions (`vector`, `uuid-ossp`, `pg_trgm`).
@@ -153,7 +189,7 @@ The stack supports the full SDD workflow with three functions:
 
 The workflow is:
 ```
-specs → sdd_design → sdd_implement → sdd_review
+workspace/specs → sdd_design → sdd_implement → sdd_review
 ```
 
 ## Hardware
@@ -242,4 +278,12 @@ The 24 GB of VRAM is the key requirement for running the SDD models
 - One-time container to perform a PostgreSQL backup.
 - Uses `pg_dump` to save to `./backups`.
 - Internal port
+
+## Notes / Caveats
+
+- The `.env` file contains sensitive information (passwords and API keys) and should not be committed to version control.
+- `pgadmin` is not exposed on a host port; it's only accessible within the podman network.
+- The `nats` service references `/etc/nats/nats-server.conf`, but no file is mounted at this path, which may cause startup failures.
+- The `backup` service was documented but does not exist in the current compose.yaml.
+- The `nats-monitor` service was documented but does not exist in the current compose.yaml.
 

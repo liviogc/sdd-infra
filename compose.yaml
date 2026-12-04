@@ -235,6 +235,7 @@ services:
 
       # MCP / External Tool Servers
       - 'TOOL_SERVER_CONNECTIONS=[{"type": "openapi","url": "http://mcpo-filesystem:8000","spec_type": "url","spec": "","path": "openapi.json","auth_type": "bearer","key": "${MCPO_API_KEY}",    "config": { "enable": true },"info": {"id": "filesystem","name": "Workspace Filesystem","description": "Acesso aos arquivos locais em /workspace"}}]'
+      - 'MACHINE_CONNECTIONS=[{"id": "open-terminal-sdd", "name": "Open Terminal", "enabled": true, "url": "http://open-terminal:8000", "key": "${OPEN_TERMINAL_API_KEY}", "auth_type": "bearer", "config": {"access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]}}]'
 
       # Busca Web (SearXNG)
       - ENABLE_WEB_SEARCH=True
@@ -256,6 +257,13 @@ services:
       - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
       - OTEL_SEMCONV_STABILITY_OPT_IN=genai
 
+      # OpenID Connect (Keycloak)
+      - ENABLE_OIDC=True
+      - OIDC_AUTH_CLIENT_ID=open-webui
+      - OIDC_AUTH_DISCOVERY_URL=http://keycloak:8080/realms/sdd/.well-known/openid-configuration
+      - OIDC_ALG=RS256
+      - OIDC_CLAIM=preferred_username
+
       # Misc
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       - SCARF_NO_ANALYTICS=True
@@ -270,6 +278,10 @@ services:
       searxng:
         condition: service_started
       mcpo-filesystem:
+        condition: service_started
+      keycloak:
+        condition: service_healthy
+      open-terminal:
         condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
@@ -381,6 +393,59 @@ services:
     logging: *default-logging
     networks: [sdd-net]    
 
+  # ──────────────────────────────────────────────
+  #  KEYCLOAK (OpenID Connect)
+  # ──────────────────────────────────────────────
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    container_name: sdd-keycloak
+    restart: unless-stopped
+    init: true
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "8090:8080"
+    environment:
+      - KEYCLOAK_ADMIN=${KEYCLOAK_ADMIN:-admin}
+      - KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD}
+      - KC_HOSTNAME=http://localhost:8090
+      - KC_HTTP_PORT=8080
+      - KC_HEALTH_ENABLED=true
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      - ./configurations/keycloak/realm-sdd.json:/opt/keycloak/data/import/realm-sdd.json:ro,z
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    logging: *default-logging
+    networks: [sdd-net]  
+
+  # ──────────────────────────────────────────────
+  #  Open-Terminal (Terminal Web com suporte a LLMs)
+  # ──────────────────────────────────────────────
+  open-terminal:
+    image: ghcr.io/open-webui/open-terminal:latest
+    container_name: sdd-open-terminal
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - open-terminal:/home/user
+      # Dica SDD: monte também a pasta local dos seus projetos para editar specs/código direto do host:
+      - ./projects:/home/user/projetos
+    environment:
+      - OPEN_TERMINAL_API_KEY=${OPEN_TERMINAL_API_KEY}
+      - 'OPEN_TERMINAL_ACP_AGENTS={"cline": {"name": "Cline", "command": "cline --acp"}}'
+      # Integração do Cline / agentes CLI com o proxy LiteLLM
+      - OPENAI_BASE_URL=http://litellm:4000/v1
+      - OPENAI_API_KEY=${LITELLM_MASTER_KEY}
+    depends_on:
+      - litellm
+    logging: *default-logging
+    networks: [sdd-net]
+
 volumes:
   postgres_data:
   ollama_data:
@@ -389,6 +454,8 @@ volumes:
   pgadmin_data:
   prometheus_data:
   grafana_data:
+  keycloak_data:  
+  open-terminal:
 
 networks:
   sdd-net:
