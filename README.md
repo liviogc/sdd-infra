@@ -164,9 +164,10 @@ The `functions/` directory is reserved for Open WebUI Python functions (filter/p
 
 ## Requirements
 
-- **Docker Desktop** (with WSL2 backend on Windows)
+- **Podman** (v4+; on Windows it runs a WSL-based `podman machine` under the hood)
+- **podman-compose** (provides the `podman compose` subcommand): `pip install podman-compose`
 - **NVIDIA GPU** with drivers installed (for GPU acceleration via Ollama)
-- **NVIDIA Container Toolkit** support enabled in Docker Desktop
+- **NVIDIA Container Toolkit** inside the Podman machine (needed to generate the CDI spec for GPU passthrough: `nvidia-ctk cdi generate`)
 - **Open WebUI-compatible web browser** (Chrome, Firefox, etc.)
 
 ## Setup
@@ -183,13 +184,13 @@ The `functions/` directory is reserved for Open WebUI Python functions (filter/p
 
 3. **Start the stack** (this is the single source of truth for the infrastructure):
    ```bash
-   docker compose up -d
+   podman compose --env-file .env -f compose.yaml up -d
    ```
    The first start takes a few minutes: it downloads the images and the `qwen4:35b-a3b` + `bge-m3` models.
 
 4. **Check the status:**
    ```bash
-   docker compose ps
+   podman compose --env-file .env -f compose.yaml ps
    ```
    All services should be `running` (or `exited (0)` for `ollama-init`, which is expected — it finishes after pulling the models).
 
@@ -252,7 +253,7 @@ sdd-infra/
 └── README.md
 ```
 
-Data directories (`postgres_data`, `ollama_data`, `open_webui_data`, `nats_data`, etc.) are created by Docker on first start and are ignored by git.
+Data directories (`postgres_data`, `ollama_data`, `open_webui_data`, `nats_data`, etc.) are created by Podman on first start and are ignored by git.
 
 ## Customization
 
@@ -267,30 +268,37 @@ Adjust the stack in two places:
 
 After changing `.env`, apply with:
 ```bash
-docker compose up -d
+podman compose --env-file .env -f compose.yaml up -d
 ```
 
 ## Troubleshooting
 
 **Ollama not using the GPU:**
 ```bash
-docker exec sdd-infra-ollama nvidia-smi
+podman exec sdd-ollama nvidia-smi
 ```
-Ensure Docker Desktop is using the WSL2 backend and that GPU support is enabled in Docker Desktop settings.
+Ensure the Podman machine has GPU access enabled (`podman machine` WSL backend with NVIDIA drivers available) and that the CDI spec for the GPU exists inside the machine (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, then reinstall with `podman system migrate` if needed).
+
+**Podman machine runs out of memory:**
+The WSL machine defaults to a small memory allocation; the stack expects plenty of headroom (`shared_buffers=2GB` alone). Increase it:
+```bash
+podman machine set podman-machine-default --memory 16384 --cpus 16
+podman machine stop; podman machine start
+```
 
 **Open WebUI stuck on "starting":**
 Open WebUI waits for `ollama-init` (model pull) to complete. Check its logs:
 ```bash
-docker compose logs ollama-init
+podman compose --env-file .env -f compose.yaml logs ollama-init
 ```
 
 **Model not found (`qwen4:35b-a3b`):**
 ```bash
-docker exec sdd-infra-ollama ollama pull qwen4:35b-a3b
+podman exec sdd-ollama ollama pull qwen4:35b-a3b
 ```
 
 **Reset everything:**
 ```bash
-docker compose down -v
+podman compose --env-file .env -f compose.yaml down -v
 ```
 > ⚠️ This removes all volumes (`postgres_data`, `ollama_data`, `open_webui_data`, ...), i.e. all data and downloaded models.

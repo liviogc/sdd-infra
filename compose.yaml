@@ -1,4 +1,5 @@
 # compose.yaml
+# Engine: Podman (podman-compose compatible; works with docker compose too)
 # Uso: podman compose --env-file .env -f compose.yaml up -d
 
 x-logging: &default-logging
@@ -42,7 +43,7 @@ services:
   #  POSTGRES + PGVECTOR (RAG)
   # ──────────────────────────────────────────────
   postgres:
-    image: docker.io/pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17
     container_name: sdd-postgres
     restart: unless-stopped
     init: true
@@ -100,7 +101,7 @@ services:
   #  NATS JETSTREAM (messaging / microservices)
   # ──────────────────────────────────────────────
   nats:
-    image: docker.io/library/nats:2.10-alpine
+    image: nats:2.10-alpine
     container_name: sdd-nats
     restart: unless-stopped
     init: true
@@ -151,7 +152,7 @@ services:
   #  OLLAMA INIT (automatic model download)
   # ──────────────────────────────────────────────
   ollama-init:
-    image: docker.io/ollama/ollama:latest
+    image: ollama/ollama:latest
     container_name: sdd-ollama-init
     restart: "no"
     environment:
