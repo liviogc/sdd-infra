@@ -122,7 +122,7 @@ services:
   #  OLLAMA (LLMs + embedding)
   # ──────────────────────────────────────────────
   ollama:
-    image: docker.io/ollama/ollama:latest
+    image: ollama/ollama:latest
     container_name: sdd-ollama
     restart: unless-stopped
     init: true
@@ -135,7 +135,7 @@ services:
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-10m}
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KV_CACHE_TYPE=q8_0
-      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-16384}
+      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-24576}
       - OLLAMA_NUM_PARALLEL=1
     <<: *gpu
     healthcheck:
@@ -161,9 +161,8 @@ services:
       - |
         echo "Conectado ao Ollama. Verificando e baixando modelos..."
         ollama pull bge-m3
-        ollama pull devstral:24b
-        ollama pull qwen3-coder:30b
-        ollama pull qwen3.8:27b
+        ollama pull devstral-small-2:24b
+        ollama pull qwen4:35b-a3b
         echo "Modelos prontos!"
     depends_on:
       ollama:
@@ -174,20 +173,20 @@ services:
   # ──────────────────────────────────────────────
   #  MCP PROXY - FILESYSTEM (mcpo)
   # ──────────────────────────────────────────────
-  mcpo-filesystem:
-    image: ghcr.io/open-webui/mcpo:main
-    container_name: sdd-mcpo-filesystem
-    restart: unless-stopped
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./workspace:/workspace:rw,z
-    command: >  
-      --port 8000
-      --api-key "${MCPO_API_KEY}"
-      -- npx -y @modelcontextprotocol/server-filesystem /workspace
-    logging: *default-logging
-    networks: [sdd-net]
+  #mcpo-filesystem:
+  #  image: ghcr.io/open-webui/mcpo:main
+  #  container_name: sdd-mcpo-filesystem
+  #  restart: unless-stopped
+  #  ports:
+  #    - "8000:8000"
+  #  volumes:
+  #    - ./workspace:/workspace:rw,z
+  #  command: >  
+  #    --port 8000
+  #    --api-key "${MCPO_API_KEY}"
+  #    -- npx -y @modelcontextprotocol/server-filesystem /workspace
+  #  logging: *default-logging
+  #  networks: [sdd-net]
 
   # ──────────────────────────────────────────────
   #  OPEN WEBUI (UI central)
@@ -234,7 +233,7 @@ services:
       - NATS_URL=${NATS_URL}
 
       # MCP / External Tool Servers
-      - 'TOOL_SERVER_CONNECTIONS=[{"type": "openapi","url": "http://mcpo-filesystem:8000","spec_type": "url","spec": "","path": "openapi.json","auth_type": "bearer","key": "${MCPO_API_KEY}",    "config": { "enable": true },"info": {"id": "filesystem","name": "Workspace Filesystem","description": "Acesso aos arquivos locais em /workspace"}}]'
+      #- 'TOOL_SERVER_CONNECTIONS=[{"type": "openapi","url": "http://mcpo-filesystem:8000","spec_type": "url","spec": "","path": "openapi.json","auth_type": "bearer","key": "${MCPO_API_KEY}",    "config": { "enable": true },"info": {"id": "filesystem","name": "Workspace Filesystem","description": "Acesso aos arquivos locais em /workspace"}}]'
       - 'MACHINE_CONNECTIONS=[{"id": "open-terminal-sdd", "name": "Open Terminal", "enabled": true, "url": "http://open-terminal:8000", "key": "${OPEN_TERMINAL_API_KEY}", "auth_type": "bearer", "config": {"access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]}}]'
 
       # Busca Web (SearXNG)
@@ -277,8 +276,8 @@ services:
         condition: service_started
       searxng:
         condition: service_started
-      mcpo-filesystem:
-        condition: service_started
+      #mcpo-filesystem:
+      #  condition: service_started
       keycloak:
         condition: service_healthy
       open-terminal:
@@ -434,7 +433,7 @@ services:
     volumes:
       - open-terminal:/home/user
       # Dica SDD: monte também a pasta local dos seus projetos para editar specs/código direto do host:
-      - ./projects:/home/user/projetos
+      - C:/Projetos/SDD-projects:/home/user/projects
     environment:
       - OPEN_TERMINAL_API_KEY=${OPEN_TERMINAL_API_KEY}
       - 'OPEN_TERMINAL_ACP_AGENTS={"cline": {"name": "Cline", "command": "cline --acp"}}'
