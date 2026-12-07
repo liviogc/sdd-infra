@@ -97,7 +97,7 @@ services:
     networks: [sdd-net]
     
   # ──────────────────────────────────────────────
-  #  NATS JETSTREAM (mensageria / microserviços)
+  #  NATS JETSTREAM (messaging / microservices)
   # ──────────────────────────────────────────────
   nats:
     image: docker.io/library/nats:2.10-alpine
@@ -106,7 +106,7 @@ services:
     init: true
     command: ["-js", "-m", "8222", "-sd", "/data"]
     ports:
-      - "4222:4222"   # cliente (microserviços)
+      - "4222:4222"   # clients (microservices)
       - "8222:8222"   # monitor
     volumes:
       - nats_data:/data
@@ -148,7 +148,7 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  OLLAMA INIT (Download automático dos modelos)
+  #  OLLAMA INIT (automatic model download)
   # ──────────────────────────────────────────────
   ollama-init:
     image: docker.io/ollama/ollama:latest
@@ -159,34 +159,15 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        echo "Conectado ao Ollama. Verificando e baixando modelos..."
+        echo "Connected to Ollama. Checking and downloading models..."
         ollama pull bge-m3
-        ollama pull devstral-small-2:24b
         ollama pull qwen4:35b-a3b
-        echo "Modelos prontos!"
+        echo "Models ready!"
     depends_on:
       ollama:
         condition: service_healthy
     logging: *default-logging
     networks: [sdd-net]
-
-  # ──────────────────────────────────────────────
-  #  MCP PROXY - FILESYSTEM (mcpo)
-  # ──────────────────────────────────────────────
-  #mcpo-filesystem:
-  #  image: ghcr.io/open-webui/mcpo:main
-  #  container_name: sdd-mcpo-filesystem
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8000:8000"
-  #  volumes:
-  #    - ./workspace:/workspace:rw,z
-  #  command: >  
-  #    --port 8000
-  #    --api-key "${MCPO_API_KEY}"
-  #    -- npx -y @modelcontextprotocol/server-filesystem /workspace
-  #  logging: *default-logging
-  #  networks: [sdd-net]
 
   # ──────────────────────────────────────────────
   #  OPEN WEBUI (UI central)
@@ -201,19 +182,19 @@ services:
     volumes:
       - open_webui_data:/app/backend/data
     environment:
-      # Força a leitura das variáveis abaixo em vez do cache no Postgres
+      # Force reading the variables below instead of the cache in Postgres
       - ENABLE_PERSISTENT_CONFIG=False
 
       # LLM
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
 
-      # DB & Vetores (Postgres + pgvector)
+      # DB & Vectors (Postgres + pgvector)
       - DATABASE_URL=${DB_URL}
       - VECTOR_DB=pgvector
       - PGVECTOR_DB_URL=${PGVECTOR_URL}
       - PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=1024
 
-      # RAG (Variáveis oficiais)
+      # RAG (official variables)
       - RAG_EMBEDDING_ENGINE=${RAG_EMBEDDING_ENGINE:-ollama}
       - RAG_EMBEDDING_MODEL=${RAG_EMBEDDING_MODEL:-bge-m3}
       - RAG_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
@@ -224,9 +205,9 @@ services:
       - RAG_RELEVANCE_THRESHOLD=0.25
       - RAG_SYSTEM_CONTEXT=True
 
-      # Preserva estrutura de títulos (#, ##) e blocos de código nas specs
+      # Preserves heading structure (#, ##) and code blocks in specs
       - ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER=True
-      # Evita estourar os 16k de contexto da RTX 3090
+      # Avoids exceeding the RTX 3090's context window
       - RAG_FULL_CONTEXT=False
 
       # NATS
@@ -327,7 +308,7 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  PROMETHEUS (métricas)
+  #  PROMETHEUS (metrics)
   # ──────────────────────────────────────────────
   prometheus:
     image: prom/prometheus:v2.53.1
@@ -432,12 +413,12 @@ services:
       - "8001:8000"
     volumes:
       - open-terminal:/home/user
-      # Dica SDD: monte também a pasta local dos seus projetos para editar specs/código direto do host:
+      # SDD tip: also mount your local projects folder to edit specs/code directly from the host:
       - C:/Projetos/SDD-projects:/home/user/projects
     environment:
       - OPEN_TERMINAL_API_KEY=${OPEN_TERMINAL_API_KEY}
       - 'OPEN_TERMINAL_ACP_AGENTS={"cline": {"name": "Cline", "command": "cline --acp"}}'
-      # Integração do Cline / agentes CLI com o proxy LiteLLM
+      # Cline / CLI agents integration with the LiteLLM proxy
       - OPENAI_BASE_URL=http://litellm:4000/v1
       - OPENAI_API_KEY=${LITELLM_MASTER_KEY}
     depends_on:

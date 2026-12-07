@@ -1,11 +1,11 @@
--- Extensões necessárias para RAG + SDD
+-- Extensions required for RAG + SDD
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 
--- Index para busca híbrida (HNSW) — o Open WebUI cria as tabelas,
--- mas garantir que a extensão vector está ativa é essencial.
+-- Index for hybrid search (HNSW) — Open WebUI creates the tables,
+-- but ensuring the vector extension is active is essential.
 
--- Configuração de performance para pgvector
+-- Performance configuration for pgvector
 ALTER SYSTEM SET maintenance_work_mem = '512MB';
 SELECT pg_reload_conf();

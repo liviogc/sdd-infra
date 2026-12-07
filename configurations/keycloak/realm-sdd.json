@@ -22,7 +22,7 @@
       "firstName": "SDD",
       "lastName": "Admin",
       "credentials": [
-        { "type": "password", "value": "TroqueEstaSenha!", "temporary": false }
+        { "type": "password", "value": "ChangeMeNow!", "temporary": false }
       ],
       "realmRoles": ["admin", "user"]
     }
@@ -48,7 +48,7 @@
     },
     {
       "clientId": "sdd-services",
-      "name": "Microserviços SDD (NATS)",
+      "name": "SDD Microservices (NATS)",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,

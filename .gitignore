@@ -1,13 +1,13 @@
-# Segredos
+# Secrets
 .env
 
-# Dados locais
+# Local data
 postgres_data/
 ollama_data/
 open_webui_data/
 nats_data/
 
-# Specs (se forem sensíveis)
+# Specs (if they are sensitive)
 # specs/
 
 # IDE
