@@ -11,13 +11,13 @@ The stack supports the full SDD workflow using two complementary front-ends:
 
 ```text
 +---------------------------+      +---------------------------+
-|  Open WebUI (specs, RAG) | ---> |  Ollama                  |
-|  :3000  spec creation    |      |  :11434  qwen4:35b-a3b   |
-+---------------------------+      |  + bge-m3 (embeddings)   |
+|  Open WebUI (specs, RAG)  | ---> |  Ollama                   |
+|  :3000  spec creation     |      |  :11434  qwen4:35b-a3b    |
++---------------------------+      |  + bge-m3 (embeddings)    |
                                    +---------------------------+
 +---------------------------+             |
-|  VS Code + Cline         |             v
-|  :11434 / :4000 (LLM)   |   +-----------------+  +-----------------+
+|  VS Code + Cline          |             v
+|  :11434 / :4000 (LLM)     |   +-----------------+  +-----------------+
 |  planning & development   |   | PostgreSQL      |  | SearXNG (search)|
 +---------------------------+   | (pgvector) :5432|  | :8080           |
                                 +-----------------+  +-----------------+
@@ -38,10 +38,10 @@ The stack supports the full SDD workflow using two complementary front-ends:
 
 ## Models
 
-| Model | Purpose |
-|-------|---------|
+| Model           | Purpose                                                 |
+|-----------------|---------------------------------------------------------|
 | `qwen4:35b-a3b` | Main LLM — planning, design, implementation, and review |
-| `bge-m3` | Embedding model for RAG |
+| `bge-m3`        | Embedding model for RAG                                 |
 
 Models are pulled automatically by the one-time `ollama-init` container.
 
@@ -49,12 +49,12 @@ Models are pulled automatically by the one-time `ollama-init` container.
 
 This stack was developed and tested on the following local machine:
 
-| Component | Specification |
-|-----------|---------------|
-| CPU | AMD Ryzen 9 7950X (16 cores / 32 threads) |
-| GPU | NVIDIA GeForce RTX 3090 (24 GB VRAM) |
-| RAM | 60 GB |
-| OS | Windows 11 Pro (64-bit) |
+| Component | Specification                             |
+|-----------|-------------------------------------------|
+| CPU       | AMD Ryzen 9 7950X (16 cores / 32 threads) |
+| GPU       | NVIDIA GeForce RTX 3090 (24 GB VRAM)      |
+| RAM       | 60 GB                                     |
+| OS        | Windows 11 Pro (64-bit)                   |
 
 > **Note:** The 24 GB of VRAM is the key requirement for running `qwen4:35b-a3b` (with `OLLAMA_MAX_LOADED_MODELS=2`, flash attention, and `q8_0` KV cache quantization to fit the 24k context window). Without an NVIDIA GPU, Ollama falls back to CPU inference, which is significantly slower.
 
@@ -62,22 +62,22 @@ This stack was developed and tested on the following local machine:
 
 All services are defined in [`compose.yaml`](compose.yaml) and joined in a single bridge network (`sdd-net`).
 
-| Service | Image | Host Port(s) | Purpose |
-|---------|-------|--------------|---------|
-| `open-webui` | `ghcr.io/open-webui/open-webui:cuda` | 3000 | Central UI: spec creation, RAG chat, tool access |
-| `ollama` | `ollama/ollama:latest` | 11434 | Local LLM inference API (`qwen4:35b-a3b`, `bge-m3`) |
-| `ollama-init` | `ollama/ollama:latest` | — | One-time model pull |
-| `searxng` | `searxng/searxng:latest` | 8080 | Private web search engine |
-| `postgres` | `pgvector/pgvector:pg17` | 5432 | Database + vector store (pgvector) |
-| `pgadmin` | `dpage/pgadmin4:latest` | 5050 | PostgreSQL administration UI |
-| `nats` | `nats:2.10-alpine` | 4222, 8222 | Message broker (JetStream) + monitoring |
-| `keycloak` | `quay.io/keycloak/keycloak:26.1` | 8090 | OpenID Connect provider for Open WebUI |
-| `open-terminal` | `ghcr.io/open-webui/open-terminal:latest` | 8001 | Web terminal with LLM support (Cline/CLI agents via LiteLLM) |
-| `litellm` | `ghcr.io/berriai/litellm:main-latest` | 4000 | LLM proxy with OTel support |
-| `otel-collector` | `otel/opentelemetry-collector-contrib:0.112.0` | 4317, 4318, 13133 | OTLP gateway for observability |
-| `jaeger` | `jaegertracing/all-in-one:1.62.0` | 16686 | Trace visualization |
-| `prometheus` | `prom/prometheus:v2.53.1` | 9090 | Metrics collection |
-| `grafana` | `grafana/grafana:11.2.0` | 3001 | Metrics dashboards |
+| Service         | Image                                          | Host Port(s)      | Purpose                                                      |
+|-----------------|------------------------------------------------|-------------------|--------------------------------------------------------------|
+| `open-webui`    | `ghcr.io/open-webui/open-webui:cuda`           | 3000              | Central UI: spec creation, RAG chat, tool access             |
+| `ollama`        | `ollama/ollama:latest`                         | 11434             | Local LLM inference API (`qwen4:35b-a3b`, `bge-m3`)          |
+| `ollama-init`   | `ollama/ollama:latest`                         | —                 | One-time model pull                                          |
+| `searxng`       | `searxng/searxng:latest`                       | 8080              | Private web search engine                                    |
+| `postgres`      | `pgvector/pgvector:pg17`                       | 5432              | Database + vector store (pgvector)                           |
+| `pgadmin`       | `dpage/pgadmin4:latest`                        | 5050              | PostgreSQL administration UI                                 |
+| `nats`          | `nats:2.10-alpine`                             | 4222, 8222        | Message broker (JetStream) + monitoring                      |
+| `keycloak`      | `quay.io/keycloak/keycloak:26.1`               | 8090              | OpenID Connect provider for Open WebUI                       |
+| `open-terminal` | `ghcr.io/open-webui/open-terminal:latest`      | 8001              | Web terminal with LLM support (Cline/CLI agents via LiteLLM) |
+| `litellm`       | `ghcr.io/berriai/litellm:main-latest`          | 4000              | LLM proxy with OTel support                                  |
+| `otel-collector`| `otel/opentelemetry-collector-contrib:0.112.0` | 4317, 4318, 13133 | OTLP gateway for observability                               |
+| `jaeger`        | `jaegertracing/all-in-one:1.62.0`              | 16686             | Trace visualization                                          |
+| `prometheus`    | `prom/prometheus:v2.53.1`                      | 9090              | Metrics collection                                           |
+| `grafana`       | `grafana/grafana:11.2.0`                       | 3001              | Metrics dashboards                                           |
 
 ### Service Layers
 
@@ -159,8 +159,6 @@ The intended day-to-day workflow with this stack:
    - Use the specs (created in step 1, kept in your project folder) as the source of truth; Cline plans the implementation and writes the code with `qwen4:35b-a3b`.
 3. **Review**
    - Use `qwen4:35b-a3b` in Cline (or Open WebUI) to review the implementation against the specs, iterating until the specs are satisfied.
-
-The `functions/` directory is reserved for Open WebUI Python functions (filter/prompt/function pipelines) if you later want to automate SDD steps inside Open WebUI.
 
 ## Requirements
 
@@ -249,7 +247,6 @@ sdd-infra/
 │   ├── keycloak/                        # Keycloak realm sdd import
 │   │   └── realm-sdd.json
 │   └── litellm-config.yaml               # LiteLLM model routing
-├── functions/                       # Reserved for Open WebUI Python functions
 └── README.md
 ```
 
