@@ -11,3 +11,16 @@ datasources:
     type: jaeger
     access: proxy
     url: http://jaeger:16686
+  
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: false
+    jsonData:
+      derivedFields:
+        # Permite clicar no trace_id dentro do log e abrir direto no Jaeger!
+        - datasourceUid: jaeger # ajuste para o uid do seu datasource Jaeger, se houver
+          matcherRegex: '"trace_id":"(\w+)"'
+          name: TraceID
+          url: '$${__value.raw}'

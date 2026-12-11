@@ -56,7 +56,7 @@ This stack was developed and tested on the following local machine:
 | RAM       | 60 GB                                     |
 | OS        | Windows 11 Pro (64-bit)                   |
 
-> **Note:** The 24 GB of VRAM is the key requirement for running `qwen4:35b-a3b` (with `OLLAMA_MAX_LOADED_MODELS=2`, flash attention, and `q8_0` KV cache quantization to fit the 24k context window). Without an NVIDIA GPU, Ollama falls back to CPU inference, which is significantly slower.
+> **Note:** The 24 GB of VRAM is the key requirement for running `qwen4:35b-a3b` (with `OLLAMA_MAX_LOADED_MODELS=2`, flash attention, and `q8_0` KV cache quantization to fit the context window). Without an NVIDIA GPU, Ollama falls back to CPU inference, which is significantly slower.
 
 ## Services
 
@@ -64,7 +64,7 @@ All services are defined in [`compose.yaml`](compose.yaml) and joined in a singl
 
 | Service         | Image                                          | Host Port(s)      | Purpose                                                      |
 |-----------------|------------------------------------------------|-------------------|--------------------------------------------------------------|
-| `open-webui`    | `ghcr.io/open-webui/open-webui:cuda`           | 3000              | Central UI: spec creation, RAG chat, tool access             |
+| `open-webui`    | `ghcr.io/open-webui/open-webui:0.14.0-cuda`    | 3000              | Central UI: spec creation, RAG chat, tool access             |
 | `ollama`        | `ollama/ollama:latest`                         | 11434             | Local LLM inference API (`qwen4:35b-a3b`, `bge-m3`)          |
 | `ollama-init`   | `ollama/ollama:latest`                         | —                 | One-time model pull                                          |
 | `searxng`       | `searxng/searxng:latest`                       | 8080              | Private web search engine                                    |
@@ -78,13 +78,14 @@ All services are defined in [`compose.yaml`](compose.yaml) and joined in a singl
 | `jaeger`        | `jaegertracing/all-in-one:1.62.0`              | 16686             | Trace visualization                                          |
 | `prometheus`    | `prom/prometheus:v2.53.1`                      | 9090              | Metrics collection                                           |
 | `grafana`       | `grafana/grafana:11.2.0`                       | 3001              | Metrics dashboards                                           |
+| `loki`          | `grafana/loki:3.3.2`                           | 3100              | Log aggregation (prometheus stack)                             |
 
 ### Service Layers
 
 1. **Core layer**: `postgres`, `nats`
 2. **Application layer**: `open-webui`, `ollama`, `searxng`, `open-terminal`
 3. **Admin/identity layer**: `pgadmin`, `keycloak`
-4. **Observability layer**: `otel-collector`, `jaeger`, `prometheus`, `grafana`, `litellm`
+4. **Observability layer**: `otel-collector`, `jaeger`, `prometheus`, `grafana`, `loki`, `litellm`
 5. **Maintenance layer**: `ollama-init`
 
 ### Service Details
@@ -101,7 +102,7 @@ All services are defined in [`compose.yaml`](compose.yaml) and joined in a singl
 
 #### `ollama`
 - GPU-accelerated LLM runtime (NVIDIA device passthrough).
-- `OLLAMA_MAX_LOADED_MODELS=2`, flash attention enabled, KV cache quantized to `q8_0`, context length 24576 (configurable via `.env`).
+- `OLLAMA_MAX_LOADED_MODELS=2`, flash attention enabled, KV cache quantized to `q8_0`, context length defaults to `131072` (configurable via `OLLAMA_CONTEXT_LENGTH` in `.env`).
 - Volume: `ollama_data` · Host port: `11434`
 
 #### `ollama-init`
@@ -117,10 +118,12 @@ All services are defined in [`compose.yaml`](compose.yaml) and joined in a singl
 - Web search via SearXNG (and optional SerpApi).
 - OIDC single sign-on via Keycloak.
 - Machine connection to `open-terminal` for tool access.
-- Volume: `open_webui_data` · Host port: `3000`
+- OpenTelemetry traces/metrics/logs exported to `otel-collector` (gRPC `4317`).
+- Volume: `open_webui_data` · Host port: `3000` (configurable via `WEBUI_HOST_PORT`)
 
 #### `searxng`
 - Private, self-hosted web search engine used by Open WebUI for web results.
+- Configuration bind-mounted from `configurations/searxng/` (`settings.yml`).
 - Host port: `8080`
 
 #### `nats`
@@ -142,8 +145,9 @@ All services are defined in [`compose.yaml`](compose.yaml) and joined in a singl
 
 #### Observability stack
 - `otel-collector` receives OTLP traces/metrics/logs from Open WebUI and LiteLLM (HTTP `4318`, gRPC `4317`).
-- `jaeger` visualizes traces (`16686`); `prometheus` scrapes metrics (`9090`); `grafana` renders dashboards (`3001`).
-- Volumes: `prometheus_data`, `grafana_data`
+- `jaeger` visualizes traces (UI `16686`, OTLP `14268`); `prometheus` scrapes metrics (`9090`); `loki` aggregates logs (`3100`); `grafana` renders dashboards (`3001`).
+- Grafana is pre-provisioned with datasources/dashboards from `configurations/grafana/provisioning/`.
+- Volumes: `prometheus_data`, `grafana_data`, `loki_data`
 
 ## Spec-Driven Development (SDD) Workflow
 
@@ -229,6 +233,7 @@ The intended day-to-day workflow with this stack:
 | Jaeger | [http://localhost:16686](http://localhost:16686) |
 | Prometheus | [http://localhost:9090](http://localhost:9090) |
 | Grafana | [http://localhost:3001](http://localhost:3001) |
+| Loki    | [http://localhost:3100](http://localhost:3100) |
 
 ## Project Structure
 
@@ -237,20 +242,29 @@ sdd-infra/
 ├── compose.yaml                     # Single source of truth for the stack
 ├── .env                             # Secrets and configuration (not committed)
 ├── .env.example                       # Template for .env
-├── .vscode/settings.json               # VS Code: load .env into terminal
+├── .vscode/
+│   ├── settings.json                     # VS Code: load .env into terminal
+│   └── extensions.json                     # Recommended VS Code extensions
 ├── init-scripts/
 │   └── 01-extensions.sql              # PostgreSQL extensions (vector, uuid-ossp, pg_trgm)
 ├── configurations/
 │   ├── pgadmin_servers.json            # pgAdmin auto-import
-│   ├── otel-collector-config.yaml      # OTel collector pipelines
-│   ├── prometheus.yml                   # Prometheus scrape config
-│   ├── keycloak/                        # Keycloak realm sdd import
-│   │   └── realm-sdd.json
-│   └── litellm-config.yaml               # LiteLLM model routing
+│   ├── grafana/
+│   │   └── provisioning/               # Grafana datasources/dashboards (auto-loaded)
+│   ├── keycloak/
+│   │   └── realm-sdd.json              # Keycloak realm sdd import
+│   ├── litellm/
+│   │   └── config.yaml                 # LiteLLM model routing
+│   ├── otel/
+│   │   └── config.yaml                 # OTel collector pipelines
+│   ├── prometheus/
+│   │   └── prometheus.yml              # Prometheus scrape config
+│   └── searxng/
+│       └── settings.yml                # SearXNG settings
 └── README.md
 ```
 
-Data directories (`postgres_data`, `ollama_data`, `open_webui_data`, `nats_data`, etc.) are created by Podman on first start and are ignored by git.
+Named volumes (`postgres_data`, `ollama_data`, `open_webui_data`, `nats_data`, `pgadmin_data`, `prometheus_data`, `grafana_data`, `keycloak_data`, `open-terminal`, `loki_data`) are created by Podman on first start.
 
 ## Customization
 
@@ -258,9 +272,9 @@ Adjust the stack in two places:
 
 - **`compose.yaml`**: images, ports, volumes, healthchecks, and service wiring.
 - **`.env`**: credentials and tunables. Notable variables:
-  - `OLLAMA_CONTEXT_LENGTH` (default `24576`) — adjust according to your available VRAM.
+  - `OLLAMA_CONTEXT_LENGTH` (compose default `131072`) — adjust according to your available VRAM.
   - `OLLAMA_MAX_LOADED_MODELS` (default `2` — `qwen4:35b-a3b` + `bge-m3`).
-  - `RAG_EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K` — RAG behavior.
+  - `EMBEDDING_ENGINE`, `EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K` — RAG behavior.
   - `WEBUI_HOST_PORT`, `GRAFANA_USER`, `GRAFANA_PASSWORD`, `KEYCLOAK_ADMIN`, etc.
 
 After changing `.env`, apply with:

@@ -1,6 +1,6 @@
-# compose.yaml
+# compose.yaml — reviewed against Open WebUI v0.14.0 source (backend/open_webui/config.py, env.py)
 # Engine: Podman (podman-compose compatible; works with docker compose too)
-# Uso: podman compose --env-file .env -f compose.yaml up -d
+# Usage: podman compose --env-file .env -f compose.yaml up -d
 
 x-logging: &default-logging
   driver: json-file
@@ -10,21 +10,21 @@ x-logging: &default-logging
 
 x-gpu: &gpu
   devices:
-    - nvidia.com/gpu=all
+   - nvidia.com/gpu=all
   environment:
     - NVIDIA_VISIBLE_DEVICES=all
     - NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 services:
-  
+
   # ──────────────────────────────────────────────
-  #  SearxNG
-  # ──────────────────────────────────────────────  
+  #  SearXNG
+  # ──────────────────────────────────────────────
   searxng:
     image: searxng/searxng:latest
     container_name: sdd-searxng
     ports:
-      - "8080:8080"
+      - "8080:8080"   # consider binding to 127.0.0.1 if it should not be reachable from the LAN
     volumes:
       - ./configurations/searxng:/etc/searxng:rw,z
     environment:
@@ -49,7 +49,7 @@ services:
     init: true
     shm_size: "256mb"
     ports:
-      - "5432:5432"
+      - "5432:5432"   # consider "127.0.0.1:5432:5432" unless external access is intended
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -75,7 +75,7 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  pgadmin
+  #  pgAdmin
   # ──────────────────────────────────────────────
   pgadmin:
     image: dpage/pgadmin4:latest
@@ -90,15 +90,16 @@ services:
       PGADMIN_CONFIG_MASTER_PASSWORD_ENABLED: "False"
     volumes:
       - pgadmin_data:/var/lib/pgadmin
-      - ./configurations/pgadmin_servers.json:/pgadmin4/servers.json:ro,z 
+      - ./configurations/pgadmin_servers.json:/pgadmin4/servers.json:ro,z
     depends_on:
       postgres:
         condition: service_healthy
     logging: *default-logging
     networks: [sdd-net]
-    
+
   # ──────────────────────────────────────────────
-  #  NATS JETSTREAM (messaging / microservices)
+  #  NATS JetStream (messaging / microservices)
+  #  Keep this service only if OTHER services consume it.
   # ──────────────────────────────────────────────
   nats:
     image: nats:2.10-alpine
@@ -133,10 +134,10 @@ services:
       - ollama_data:/root/.ollama
     environment:
       - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-2}
-      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-10m}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-15m}
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KV_CACHE_TYPE=q8_0
-      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-24576}
+      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-131072}
       - OLLAMA_NUM_PARALLEL=1
     <<: *gpu
     healthcheck:
@@ -171,10 +172,11 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  OPEN WEBUI (UI central)
+  #  OPEN WEBUI (central UI) — verified against v0.14.0
   # ──────────────────────────────────────────────
   open-webui:
-    image: ghcr.io/open-webui/open-webui:cuda
+    # Pin the tag for reproducibility (floating ":cuda" can jump major versions)
+    image: ghcr.io/open-webui/open-webui:0.14.0-cuda
     container_name: sdd-openwebui
     restart: unless-stopped
     init: true
@@ -183,88 +185,94 @@ services:
     volumes:
       - open_webui_data:/app/backend/data
     environment:
-      # Force reading the variables below instead of the cache in Postgres
+      # OK: env vars take precedence over the config cached in Postgres
       - ENABLE_PERSISTENT_CONFIG=False
 
       # LLM
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      # Disable title/tag generation to avoid extra short-context calls reloading the model
+      - ENABLE_TITLE_GENERATION=false
+      - ENABLE_TAGS_GENERATION=false
+      - ENABLE_CONTEXT_COMPACTION=true
+      - CONTEXT_COMPACTION_TOKEN_THRESHOLD=100000
+      - CONTEXT_COMPACTION_TOKEN_CAP=120000
 
-      # DB & Vectors (Postgres + pgvector)
+      # DB & Vectors (Postgres + pgvector) — all valid in v0.14.0
       - DATABASE_URL=${DB_URL}
       - VECTOR_DB=pgvector
       - PGVECTOR_DB_URL=${PGVECTOR_URL}
-      - PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=1024
+      - PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=1024   # matches bge-m3 (1024 dims); app default is 1536
 
-      # RAG (official variables)
-      - RAG_EMBEDDING_ENGINE=${RAG_EMBEDDING_ENGINE:-ollama}
-      - RAG_EMBEDDING_MODEL=${RAG_EMBEDDING_MODEL:-bge-m3}
-      - RAG_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      # RAG — canonical names in v0.14.0 (old RAG_* names still work as fallback)
+      - EMBEDDING_ENGINE=${EMBEDDING_ENGINE:-ollama}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-bge-m3}
+      - EMBEDDING_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
       - CHUNK_SIZE=${CHUNK_SIZE:-4000}
       - CHUNK_OVERLAP=${CHUNK_OVERLAP:-400}
-      - RAG_TOP_K=${RAG_TOP_K:-8}
-      - ENABLE_RAG_HYBRID_SEARCH=True
-      - RAG_RELEVANCE_THRESHOLD=0.25
+      - RETRIEVAL_TOP_K=${RAG_TOP_K:-8}
+      - ENABLE_HYBRID_SEARCH=True
+      - RETRIEVAL_RELEVANCE_THRESHOLD=0.25
       - RAG_SYSTEM_CONTEXT=True
-
       # Preserves heading structure (#, ##) and code blocks in specs
       - ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER=True
       # Avoids exceeding the RTX 3090's context window
-      - RAG_FULL_CONTEXT=False
-
-      # NATS
-      - NATS_URL=${NATS_URL}
+      - RETRIEVAL_FULL_CONTEXT=False
 
       # MCP / External Tool Servers
-      #- 'TOOL_SERVER_CONNECTIONS=[{"type": "openapi","url": "http://mcpo-filesystem:8000","spec_type": "url","spec": "","path": "openapi.json","auth_type": "bearer","key": "${MCPO_API_KEY}",    "config": { "enable": true },"info": {"id": "filesystem","name": "Workspace Filesystem","description": "Acesso aos arquivos locais em /workspace"}}]'
+      # Machine connections schema matches MachineConnection model; "access_grants" is the current name
       - 'MACHINE_CONNECTIONS=[{"id": "open-terminal-sdd", "name": "Open Terminal", "enabled": true, "url": "http://open-terminal:8000", "key": "${OPEN_TERMINAL_API_KEY}", "auth_type": "bearer", "config": {"access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]}}]'
 
-      # Busca Web (SearXNG)
+      # Web search (SearXNG) — all valid in v0.14.0
       - ENABLE_WEB_SEARCH=True
       - WEB_SEARCH_ENGINE=searxng
       - SEARXNG_QUERY_URL=${SEARXNG_QUERY_URL}
       - WEB_SEARCH_RESULT_COUNT=5
       - WEB_SEARCH_CONCURRENT_REQUESTS=10
 
-      # SerpApi (redundante com env_file, mas deixa o compose auto-documentado)
+      # SerpApi (passed through for future use; web search currently uses SearXNG)
       - SERPAPI_API_KEY=${SERPAPI_API_KEY}
-      
-      # OpenTelemetry
+
+      # OpenTelemetry — 
       - ENABLE_OTEL=True
-      - OTEL_TRACES_EXPORTER=otlp
-      - OTEL_METRICS_EXPORTER=otlp
-      - OTEL_LOGS_EXPORTER=otlp
+      - ENABLE_OTEL_TRACES=True
+      - ENABLE_OTEL_METRICS=True
+      - ENABLE_OTEL_LOGS=True
       - OTEL_SERVICE_NAME=sdd-openwebui
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-      - OTEL_SEMCONV_STABILITY_OPT_IN=genai
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+      - OTEL_OTLP_SPAN_EXPORTER=grpc
+      - OTEL_EXPORTER_OTLP_INSECURE=true
+      - OTEL_LOGS_EXPORTER=otlp
 
-      # OpenID Connect (Keycloak)
-      - ENABLE_OIDC=True
-      - OIDC_AUTH_CLIENT_ID=open-webui
-      - OIDC_AUTH_DISCOVERY_URL=http://keycloak:8080/realms/sdd/.well-known/openid-configuration
-      - OIDC_ALG=RS256
-      - OIDC_CLAIM=preferred_username
+      # SSO (Keycloak)
+      - ENABLE_OAUTH=True
+      - OAUTH_CLIENT_ID=open-webui
+      - OPENID_PROVIDER_URL=http://keycloak:8080/realms/sdd/.well-known/openid-configuration
+      - OAUTH_USERNAME_CLAIM=preferred_username
+      # Useful with Keycloak (optional):
+      # - OPENID_REDIRECT_URI=http://localhost:3000/oauth/oidc/callback
+      # - ENABLE_OAUTH_SIGNUP=True
+      # - OAUTH_ALLOWED_DOMAINS=sdd.local
+      # - OAUTH_PROVIDER_NAME=Keycloak
 
-      # Misc
+      # Misc — OK
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
       - SCARF_NO_ANALYTICS=True
       - DO_NOT_TRACK=true
+
     depends_on:
       postgres:
         condition: service_healthy
       ollama-init:
-        condition: service_completed_successfully
-      nats:
-        condition: service_started
+        condition: service_completed_successfully      
       searxng:
         condition: service_started
-      #mcpo-filesystem:
-      #  condition: service_started
       keycloak:
         condition: service_healthy
       open-terminal:
         condition: service_started
     healthcheck:
+      # OK: the /health route exists in v0.14.0 and curl is included in the image
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 15s
       timeout: 5s
@@ -274,7 +282,7 @@ services:
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  OTEL COLLECTOR (gateway OTLP)
+  #  OTEL COLLECTOR (OTLP gateway)
   # ──────────────────────────────────────────────
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.112.0
@@ -301,7 +309,7 @@ services:
     restart: unless-stopped
     ports:
       - "16686:16686"   # UI
-      - "14268:14268"   # OTLP (redundante, o collector envia)
+      - "14268:14268"   # OTLP (redundant, the collector forwards)
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
       SPAN_STORAGE_TYPE: memory
@@ -344,12 +352,16 @@ services:
       - ./configurations/grafana/provisioning:/etc/grafana/provisioning:ro,z
     depends_on:
       - prometheus
+      - loki
+      - jaeger
       - otel-collector
     logging: *default-logging
     networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  litellm (Proxy LLM com OTel)
+  #  LiteLLM (LLM proxy with OTel)
+  #  NOTE: LiteLLM uses the standard OpenTelemetry Python SDK, which DOES
+  #  read OTEL_TRACES_EXPORTER / OTEL_EXPORTER_OTLP_PROTOCOL — keep them here.
   # ──────────────────────────────────────────────
   litellm:
     image: ghcr.io/berriai/litellm:main-latest
@@ -372,7 +384,7 @@ services:
       - ollama
       - otel-collector
     logging: *default-logging
-    networks: [sdd-net]    
+    networks: [sdd-net]
 
   # ──────────────────────────────────────────────
   #  KEYCLOAK (OpenID Connect)
@@ -401,10 +413,10 @@ services:
       retries: 10
       start_period: 60s
     logging: *default-logging
-    networks: [sdd-net]  
+    networks: [sdd-net]
 
   # ──────────────────────────────────────────────
-  #  Open-Terminal (Terminal Web com suporte a LLMs)
+  #  Open-Terminal (web terminal with LLM support)
   # ──────────────────────────────────────────────
   open-terminal:
     image: ghcr.io/open-webui/open-terminal:latest
@@ -427,6 +439,21 @@ services:
     logging: *default-logging
     networks: [sdd-net]
 
+  # ──────────────────────────────────────────────
+  #  LOKI (logs)
+  # ──────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: sdd-loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+    logging: *default-logging
+    networks: [sdd-net]
+
 volumes:
   postgres_data:
   ollama_data:
@@ -435,8 +462,9 @@ volumes:
   pgadmin_data:
   prometheus_data:
   grafana_data:
-  keycloak_data:  
+  keycloak_data:
   open-terminal:
+  loki_data:
 
 networks:
   sdd-net:
