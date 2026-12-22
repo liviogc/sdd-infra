@@ -197,6 +197,22 @@ services:
       - CONTEXT_COMPACTION_TOKEN_THRESHOLD=100000
       - CONTEXT_COMPACTION_TOKEN_CAP=120000
 
+      # Voice Calls (Call mode = Standard)
+      - AUDIO_REALTIME_ENABLED=False
+
+      # Speech-to-Text (Whisper Local - Turbo)
+      - WHISPER_MODEL=large-v3-turbo
+      - WHISPER_COMPUTE_TYPE=int8
+      - WHISPER_MULTILINGUAL=True
+
+      # Text-to-Speech (Kokoro-FastAPI via OpenAI-compatible endpoint)
+      - AUDIO_TTS_ENGINE=openai
+      - AUDIO_TTS_OPENAI_API_BASE_URL=http://kokoro-tts:8880/v1
+      - AUDIO_TTS_OPENAI_API_KEY=not-needed
+      - AUDIO_TTS_MODEL=kokoro
+      - AUDIO_TTS_VOICE=${AUDIO_TTS_VOICE:-af_heart}
+      - AUDIO_TTS_SPLIT_ON=punctuation
+
       # DB & Vectors (Postgres + pgvector) — all valid in v0.14.0
       - DATABASE_URL=${DB_URL}
       - VECTOR_DB=pgvector
@@ -454,6 +470,27 @@ services:
     logging: *default-logging
     networks: [sdd-net]
 
+  # ──────────────────────────────────────────────
+  #  kokoro-tts
+  # ──────────────────────────────────────────────
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:latest
+    container_name: kokoro-tts
+    ports:
+      - "${KOKORO_HOST_PORT:-8880}:8880"
+    #volumes:
+      #- ./kokoro-cache:/root/.cache/huggingface:rw,Z
+      #- ./kokoro-voices:/app/api/src/voices/v1_0:ro,Z      
+    <<: *gpu
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8880/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
+    networks: [sdd-net]
+
 volumes:
   postgres_data:
   ollama_data:
@@ -465,6 +502,8 @@ volumes:
   keycloak_data:
   open-terminal:
   loki_data:
+  kokoro-cache:
+  kokoro-voices:
 
 networks:
   sdd-net:
