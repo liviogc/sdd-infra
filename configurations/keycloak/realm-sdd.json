@@ -1,32 +1,10 @@
 {
-  "id": "sdd",
   "realm": "sdd",
   "enabled": true,
-  "displayName": "SDD",
   "registrationAllowed": false,
-  "resetPasswordAllowed": false,
-  "defaultSignatureAlgorithm": "RS256",
-  "defaultRoles": ["user"],
-  "roles": {
-    "realm": [
-      { "name": "admin" },
-      { "name": "user" }
-    ]
-  },
-  "users": [
-    {
-      "username": "sdd-admin",
-      "enabled": true,
-      "emailVerified": true,
-      "email": "admin@sdd.local",
-      "firstName": "SDD",
-      "lastName": "Admin",
-      "credentials": [
-        { "type": "password", "value": "ChangeMeNow!", "temporary": false }
-      ],
-      "realmRoles": ["admin", "user"]
-    }
-  ],
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "sslRequired": "none",
   "clients": [
     {
       "clientId": "open-webui",
@@ -34,33 +12,33 @@
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
-      "redirectUris": [
-        "http://localhost:3000/*"
-      ],
-      "webOrigins": ["http://localhost:3000"],
-      "attributes": {
-        "pkce.code.challenge.method": "S256"
-      },
-      "defaultClientScopes": ["openid", "profile", "email"],
-      "optionalClientScopes": ["offline_access"]
-    },
-    {
-      "clientId": "sdd-services",
-      "name": "SDD Microservices (NATS)",
-      "enabled": true,
-      "publicClient": true,
-      "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
-      "serviceAccountsEnabled": false,
-      "redirectUris": [],
-      "webOrigins": ["+"],
-      "attributes": {
-        "pkce.code.challenge.method": "S256"
-      },
-      "defaultClientScopes": ["openid", "profile", "email"],
-      "optionalClientScopes": ["offline_access"]
+      "redirectUris": [
+        "http://localhost:3000/*",
+        "http://127.0.0*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+      ],
+      "protocol": "openid-connect"
+    }
+  ],
+  "users": [
+    {
+      "username": "dev",
+      "email": "dev@sdd.local",
+      "emailVerified": true,
+      "firstName": "SDD",
+      "lastName": "Developer",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev123",
+          "temporary": false
+        }
+      ]
     }
   ]
 }

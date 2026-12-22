@@ -1,21 +1,54 @@
-model_list:
-  - model_name: bge-m3
-    litellm_params:
-      model: ollama/bge-m3
-      api_base: http://ollama:11434
+# configurations/litellm/config.yaml
+# Proxy LiteLLM integrado ao llama-router (port 8002) + OpenTelemetry
 
-  - model_name: qwen4:35b-a3b
+model_list:
+  - model_name: muse-glimmer-1.5
     litellm_params:
-      model: ollama_chat/qwen4:35b-a3b
-      api_base: http://ollama:11434
-      num_ctx: 24576
+      model: openai/muse-glimmer-1.5
+      api_base: http://llama-router:8002/v1
+      api_key: os.environ/LLAMA_API_KEY
+      # Evita que o Cline/Open-Terminal envie parâmetros não suportados pelo llama.cpp
+      drop_params: true
+      timeout: 600
+    model_info:
+      max_tokens: 131072
+      supports_vision: true
+      supports_function_calling: true
+
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/qwen4-35b-a3b
+      api_base: http://llama-router:8002/v1
+      api_key: os.environ/LLAMA_API_KEY
+      drop_params: true
+      timeout: 600
+    model_info:
+      max_tokens: 131072
+      supports_vision: true
+      supports_function_calling: true
+
+  - model_name: ternary-bonsai-2.5-27b
+    litellm_params:
+      model: openai/ternary-bonsai-2.5-27b
+      api_base: http://llama-router:8002/v1
+      api_key: os.environ/LLAMA_API_KEY
+      drop_params: true
+      timeout: 600
+    model_info:
+      max_tokens: 262144
+      supports_vision: true
+      supports_function_calling: true
 
 litellm_settings:
-  callbacks: ["otel"]
+  # Descarta silenciosamente campos extras enviados por clientes OpenAI (ex: store, metadata)
   drop_params: true
+  # Mantém 1 tentativa sem retries agressivos para não travar durante o hot-swap da GPU (~15-25s)
+  num_retries: 0
+  request_timeout: 600
+  # Integração com OpenTelemetry (usa as variáveis OTEL_EXPORTER_OTLP_* do seu compose.yaml)
+  callbacks: ["otel"]  
 
 general_settings:
-  enable_jwt_auth: true
-  jwt_params:
-    verification_url: http://keycloak:8080/realms/sdd/protocol/openid-connect/certs
-    num_threads_to_verify_jwt: 4
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Desativa verificação de custos na internet (ambiente 100% local/offline)
+  disable_spend_logs: true

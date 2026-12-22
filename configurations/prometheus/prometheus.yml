@@ -1,5 +1,7 @@
+# configurations/prometheus/prometheus.yml
 global:
-  scrape_interval: 15s
+  scrape_interval: 5s
+  evaluation_interval: 5s
 
 scrape_configs:
   - job_name: "prometheus"
@@ -9,3 +11,44 @@ scrape_configs:
   - job_name: "otel-collector"
     static_configs:
       - targets: ["otel-collector:8889"]
+
+  - job_name: "llama-muse-glimmer"
+    metrics_path: /metrics
+    params:
+      model: ["muse-glimmer-1.5"]
+      autoload: ["false"]
+    authorization:
+      type: Bearer
+      credentials: "sk-local-router"
+    static_configs:
+      - targets: ["llama-router:8002"]
+
+  - job_name: "llama-qwen4"
+    metrics_path: /metrics
+    params:
+      model: ["qwen4-35b-a3b"]
+      autoload: ["false"]
+    authorization:
+      type: Bearer
+      credentials: "sk-local-router"
+    static_configs:
+      - targets: ["llama-router:8002"]
+
+  - job_name: "llama-bonsai"
+    metrics_path: /metrics
+    params:
+      model: ["ternary-bonsai-2.5-27b"]
+      autoload: ["false"]
+    authorization:
+      type: Bearer
+      credentials: "sk-local-router"
+    static_configs:
+      - targets: ["llama-router:8002"]
+
+  - job_name: "nvidia-gpu"
+    static_configs:
+      - targets: ["nvidia-gpu-exporter:9835"]
+  
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]

@@ -1,315 +1,191 @@
-# SDD Infrastructure Stack
+# SDD Local AI Infrastructure & Full-Stack Polyglot Workflow
 
-This repository provides a fully-local, GPU-accelerated infrastructure for Spec-Driven Development (SDD) projects. The single source of truth for the stack is [`compose.yaml`](compose.yaml): every service, port, volume, and environment variable of the infrastructure is defined there.
+Complete local, private, and observable AI development stack designed for **Spec-Driven Development (SDD)** across **Web**, **Mobile**, and **Polyglot Backends (Rust, C#, Java)**.
 
-## Overview
+The entire stack is defined in [`compose.yaml`](./compose.yaml) and parameterized by [`.env`](./.env.example) — no hardcoded secrets, no manual container setup.
 
-The stack supports the full SDD workflow using two complementary front-ends:
+---
 
-1. **Spec creation** — use **Open WebUI** (RAG-enabled, [http://localhost:3000](http://localhost:3000)) to draft, organize, and query project specifications (FR/NFR/CON/ADR).
-2. **Planning & development** — use **VS Code** with the **Cline** extension to plan the implementation and write code, talking to the local LLM served by Ollama/LiteLLM.
+## 1. Target Hardware Profile
 
-```text
-+---------------------------+      +---------------------------+
-|  Open WebUI (specs, RAG)  | ---> |  Ollama                   |
-|  :3000  spec creation     |      |  :11434  qwen4:35b-a3b    |
-+---------------------------+      |  + bge-m3 (embeddings)    |
-                                   +---------------------------+
-+---------------------------+             |
-|  VS Code + Cline          |             v
-|  :11434 / :4000 (LLM)     |   +-----------------+  +-----------------+
-|  planning & development   |   | PostgreSQL      |  | SearXNG (search)|
-+---------------------------+   | (pgvector) :5432|  | :8080           |
-                                +-----------------+  +-----------------+
-                                          |
-                                +-----------------+  +-----------------+
-                                | NATS (JetStream)|  | Keycloak (OIDC) |
-                                | :4222 / :8222   |  | :8090           |
-                                +-----------------+  +-----------------+
+* **CPU:** AMD Ryzen 9 7950X (16 physical cores / 32 threads, 4.50 GHz)
+* **RAM:** 64.0 GB DDR5 (63.2 GB usable)
+* **GPU:** NVIDIA GeForce RTX 3090 (24 GB GDDR6X VRAM)
+* **Storage:** NVMe SSD + Native WSL2 Podman Volume (`sdd-infra_models_data`) for high-speed model hot-swapping (~2.2 GB/s read throughput)
+
+---
+
+## 2. Quick Start
+
+### Prerequisites
+
+* Podman (with `podman compose`) running on WSL2
+* NVIDIA Container Toolkit (for `nvidia.com/gpu=all` GPU passthrough)
+* External models volume (created once):
+
+```powershell
+podman volume create sdd-infra_models_data
 ```
 
-**Data flow:**
-1. Specifications are created and enriched with RAG in Open WebUI.
-2. VS Code + Cline reads the specs and plans/implements code against the local LLM.
-3. Ollama serves the LLM runtime; models are pulled automatically by `ollama-init`.
-4. PostgreSQL (pgvector) stores Open WebUI data and vector embeddings.
-5. NATS provides messaging between services; SearXNG provides private web search.
-6. The observability layer (OTel Collector → Jaeger/Prometheus/Grafana) collects traces and metrics.
+### 1. Configure the environment
 
-## Models
+`compose.yaml` reads all credentials and ports from `.env` via `--env-file`. Create it from the template and replace every `change-me`:
 
-| Model           | Purpose                                                 |
-|-----------------|---------------------------------------------------------|
-| `qwen4:35b-a3b` | Main LLM — planning, design, implementation, and review |
-| `bge-m3`        | Embedding model for RAG                                 |
-
-Models are pulled automatically by the one-time `ollama-init` container.
-
-## Hardware
-
-This stack was developed and tested on the following local machine:
-
-| Component | Specification                             |
-|-----------|-------------------------------------------|
-| CPU       | AMD Ryzen 9 7950X (16 cores / 32 threads) |
-| GPU       | NVIDIA GeForce RTX 3090 (24 GB VRAM)      |
-| RAM       | 60 GB                                     |
-| OS        | Windows 11 Pro (64-bit)                   |
-
-> **Note:** The 24 GB of VRAM is the key requirement for running `qwen4:35b-a3b` (with `OLLAMA_MAX_LOADED_MODELS=2`, flash attention, and `q8_0` KV cache quantization to fit the context window). Without an NVIDIA GPU, Ollama falls back to CPU inference, which is significantly slower.
-
-## Services
-
-All services are defined in [`compose.yaml`](compose.yaml) and joined in a single bridge network (`sdd-net`).
-
-| Service         | Image                                          | Host Port(s)      | Purpose                                                      |
-|-----------------|------------------------------------------------|-------------------|--------------------------------------------------------------|
-| `open-webui`    | `ghcr.io/open-webui/open-webui:0.14.0-cuda`    | 3000              | Central UI: spec creation, RAG chat, tool access             |
-| `ollama`        | `ollama/ollama:latest`                         | 11434             | Local LLM inference API (`qwen4:35b-a3b`, `bge-m3`)          |
-| `ollama-init`   | `ollama/ollama:latest`                         | —                 | One-time model pull                                          |
-| `searxng`       | `searxng/searxng:latest`                       | 8080              | Private web search engine                                    |
-| `postgres`      | `pgvector/pgvector:pg17`                       | 5432              | Database + vector store (pgvector)                           |
-| `pgadmin`       | `dpage/pgadmin4:latest`                        | 5050              | PostgreSQL administration UI                                 |
-| `nats`          | `nats:2.10-alpine`                             | 4222, 8222        | Message broker (JetStream) + monitoring                      |
-| `keycloak`      | `quay.io/keycloak/keycloak:26.1`               | 8090              | OpenID Connect provider for Open WebUI                       |
-| `open-terminal` | `ghcr.io/open-webui/open-terminal:latest`      | 8001              | Web terminal with LLM support (Cline/CLI agents via LiteLLM) |
-| `litellm`       | `ghcr.io/berriai/litellm:main-latest`          | 4000              | LLM proxy with OTel support                                  |
-| `otel-collector`| `otel/opentelemetry-collector-contrib:0.112.0` | 4317, 4318, 13133 | OTLP gateway for observability                               |
-| `jaeger`        | `jaegertracing/all-in-one:1.62.0`              | 16686             | Trace visualization                                          |
-| `prometheus`    | `prom/prometheus:v2.53.1`                      | 9090              | Metrics collection                                           |
-| `grafana`       | `grafana/grafana:11.2.0`                       | 3001              | Metrics dashboards                                           |
-| `loki`          | `grafana/loki:3.3.2`                           | 3100              | Log aggregation (prometheus stack)                             |
-
-### Service Layers
-
-1. **Core layer**: `postgres`, `nats`
-2. **Application layer**: `open-webui`, `ollama`, `searxng`, `open-terminal`
-3. **Admin/identity layer**: `pgadmin`, `keycloak`
-4. **Observability layer**: `otel-collector`, `jaeger`, `prometheus`, `grafana`, `loki`, `litellm`
-5. **Maintenance layer**: `ollama-init`
-
-### Service Details
-
-#### `postgres`
-- PostgreSQL 17 with the `pgvector` extension.
-- Initializes extensions via `init-scripts/01-extensions.sql` (`vector`, `uuid-ossp`, `pg_trgm`).
-- Tuned for the local hardware (`shared_buffers=2GB`, `effective_cache_size=8GB`).
-- Volume: `postgres_data` · Host port: `5432`
-
-#### `pgadmin`
-- Admin UI for PostgreSQL, auto-importing server configuration from `configurations/pgadmin_servers.json`.
-- Volume: `pgadmin_data` · Host port: `5050`
-
-#### `ollama`
-- GPU-accelerated LLM runtime (NVIDIA device passthrough).
-- `OLLAMA_MAX_LOADED_MODELS=2`, flash attention enabled, KV cache quantized to `q8_0`, context length defaults to `131072` (configurable via `OLLAMA_CONTEXT_LENGTH` in `.env`).
-- Volume: `ollama_data` · Host port: `11434`
-
-#### `ollama-init`
-- One-time container that pulls the required models from Ollama:
-  - `bge-m3` (embeddings/RAG)
-  - `qwen4:35b-a3b` (planning, implementation, and review)
-- Open WebUI waits for this container to complete successfully before starting.
-
-#### `open-webui`
-- Central UI for spec creation and RAG chat.
-- Backed by PostgreSQL + pgvector for storage and vector search (`VECTOR_DB=pgvector`).
-- RAG: `bge-m3` embeddings, hybrid search, chunking tuned via `CHUNK_SIZE`/`CHUNK_OVERLAP`.
-- Web search via SearXNG (and optional SerpApi).
-- OIDC single sign-on via Keycloak.
-- Machine connection to `open-terminal` for tool access.
-- OpenTelemetry traces/metrics/logs exported to `otel-collector` (gRPC `4317`).
-- Volume: `open_webui_data` · Host port: `3000` (configurable via `WEBUI_HOST_PORT`)
-
-#### `searxng`
-- Private, self-hosted web search engine used by Open WebUI for web results.
-- Configuration bind-mounted from `configurations/searxng/` (`settings.yml`).
-- Host port: `8080`
-
-#### `nats`
-- Message broker with JetStream persistence (`-js`), monitoring UI on port 8222.
-- Volume: `nats_data` · Host ports: `4222` (clients), `8222` (monitor)
-
-#### `keycloak`
-- OIDC provider for Open WebUI; imports the `sdd` realm from `configurations/keycloak/realm-sdd.json`.
-- Volume: `keycloak_data` · Host port: `8090`
-
-#### `open-terminal`
-- Web-based terminal (host port `8001`) with LLM-backed CLI agents (e.g. Cline) routed through LiteLLM.
-- Mounts `C:/Projetos/SDD-projects` into the container so specs/code can be edited from the host.
-- Volume: `open-terminal`
-
-#### `litellm`
-- LLM proxy in front of Ollama, with OpenTelemetry export.
-- Host port: `4000` — use `http://localhost:4000/v1` as an OpenAI-compatible endpoint.
-
-#### Observability stack
-- `otel-collector` receives OTLP traces/metrics/logs from Open WebUI and LiteLLM (HTTP `4318`, gRPC `4317`).
-- `jaeger` visualizes traces (UI `16686`, OTLP `14268`); `prometheus` scrapes metrics (`9090`); `loki` aggregates logs (`3100`); `grafana` renders dashboards (`3001`).
-- Grafana is pre-provisioned with datasources/dashboards from `configurations/grafana/provisioning/`.
-- Volumes: `prometheus_data`, `grafana_data`, `loki_data`
-
-## Spec-Driven Development (SDD) Workflow
-
-The intended day-to-day workflow with this stack:
-
-1. **Create specs in Open WebUI**
-   - Open [http://localhost:3000](http://localhost:3000) and sign in (OIDC via Keycloak).
-   - Create knowledge base documents for your specs (FR/NFR/CON/ADR). RAG with `bge-m3` embeddings makes them searchable.
-   - Ask `qwen4:35b-a3b` questions against the specs to draft and refine them.
-2. **Plan & develop in VS Code + Cline**
-   - Open your project folder in VS Code with the Cline extension installed.
-   - Point Cline at the local LLM: Ollama at `http://localhost:11434` (or LiteLLM at `http://localhost:4000/v1` as an OpenAI-compatible API).
-   - Use the specs (created in step 1, kept in your project folder) as the source of truth; Cline plans the implementation and writes the code with `qwen4:35b-a3b`.
-3. **Review**
-   - Use `qwen4:35b-a3b` in Cline (or Open WebUI) to review the implementation against the specs, iterating until the specs are satisfied.
-
-## Requirements
-
-- **Podman** (v4+; on Windows it runs a WSL-based `podman machine` under the hood)
-- **podman-compose** (provides the `podman compose` subcommand): `pip install podman-compose`
-- **NVIDIA GPU** with drivers installed (for GPU acceleration via Ollama)
-- **NVIDIA Container Toolkit** inside the Podman machine (needed to generate the CDI spec for GPU passthrough: `nvidia-ctk cdi generate`)
-- **Open WebUI-compatible web browser** (Chrome, Firefox, etc.)
-
-## Setup
-
-1. **Clone the repository** and navigate into the directory:
-   ```bash
-   cd c:\Projetos\Infraestrutura-geral\sdd-infra
-   ```
-
-2. **Create the environment file:**
-   ```bash
-   cp .env.example .env
-   ```
-
-3. **Start the stack** (this is the single source of truth for the infrastructure):
-   ```bash
-   podman compose --env-file .env -f compose.yaml up -d
-   ```
-   The first start takes a few minutes: it downloads the images and the `qwen4:35b-a3b` + `bge-m3` models.
-
-4. **Check the status:**
-   ```bash
-   podman compose --env-file .env -f compose.yaml ps
-   ```
-   All services should be `running` (or `exited (0)` for `ollama-init`, which is expected — it finishes after pulling the models).
-
-5. **Verify Ollama:**
-   ```bash
-   curl http://localhost:11434/api/tags
-   ```
-   You should see `qwen4:35b-a3b` and `bge-m3` in the model list.
-
-## Usage
-
-### Spec creation (Open WebUI)
-
-- Open [http://localhost:3000](http://localhost:3000) and sign in via Keycloak OIDC.
-- Create knowledge base documents with your specifications (FR/NFR/CON/ADR).
-- Chat with `qwen4:35b-a3b` using RAG over the knowledge base to draft/refine the specs.
-
-### Planning & development (VS Code + Cline)
-
-- Install the **Cline** extension in VS Code (this repo's `.vscode/settings.json` loads `.env` into the terminal via `python.terminal.useEnvFile`).
-- Configure Cline's API provider to use the local LLM:
-  - **Ollama provider**: base URL `http://localhost:11434`, model `qwen4:35b-a3b`
-  - **OpenAI-compatible provider** (via LiteLLM): base URL `http://localhost:4000/v1`, model `qwen4:35b-a3b`, API key from `.env` (`LITELLM_MASTER_KEY`)
-- Open your project specs as the source of truth and let Cline plan and implement against them.
-
-### Admin & monitoring
-
-| Service | URL |
-|---------|-----|
-| Open WebUI | [http://localhost:3000](http://localhost:3000) |
-| Ollama API | [http://localhost:11434](http://localhost:11434) |
-| LiteLLM proxy | [http://localhost:4000](http://localhost:4000) (`/v1` OpenAI-compatible) |
-| SearXNG | [http://localhost:8080](http://localhost:8080) |
-| pgAdmin | [http://localhost:5050](http://localhost:5050) |
-| Keycloak | [http://localhost:8090](http://localhost:8090) |
-| NATS monitoring | [http://localhost:8222](http://localhost:8222) |
-| Open Terminal | [http://localhost:8001](http://localhost:8001) |
-| Jaeger | [http://localhost:16686](http://localhost:16686) |
-| Prometheus | [http://localhost:9090](http://localhost:9090) |
-| Grafana | [http://localhost:3001](http://localhost:3001) |
-| Loki    | [http://localhost:3100](http://localhost:3100) |
-
-## Project Structure
-
-```
-sdd-infra/
-├── compose.yaml                     # Single source of truth for the stack
-├── .env                             # Secrets and configuration (not committed)
-├── .env.example                       # Template for .env
-├── .vscode/
-│   ├── settings.json                     # VS Code: load .env into terminal
-│   └── extensions.json                     # Recommended VS Code extensions
-├── init-scripts/
-│   └── 01-extensions.sql              # PostgreSQL extensions (vector, uuid-ossp, pg_trgm)
-├── configurations/
-│   ├── pgadmin_servers.json            # pgAdmin auto-import
-│   ├── grafana/
-│   │   └── provisioning/               # Grafana datasources/dashboards (auto-loaded)
-│   ├── keycloak/
-│   │   └── realm-sdd.json              # Keycloak realm sdd import
-│   ├── litellm/
-│   │   └── config.yaml                 # LiteLLM model routing
-│   ├── otel/
-│   │   └── config.yaml                 # OTel collector pipelines
-│   ├── prometheus/
-│   │   └── prometheus.yml              # Prometheus scrape config
-│   └── searxng/
-│       └── settings.yml                # SearXNG settings
-└── README.md
+```powershell
+Copy-Item .env.example .env
+notepad .env
 ```
 
-Named volumes (`postgres_data`, `ollama_data`, `open_webui_data`, `nats_data`, `pgadmin_data`, `prometheus_data`, `grafana_data`, `keycloak_data`, `open-terminal`, `loki_data`) are created by Podman on first start.
+### 2. Validate everything before starting
 
-## Customization
+The preflight scripts check that all required files exist, all mandatory `.env` keys are set, and `compose.yaml` parses correctly:
 
-Adjust the stack in two places:
+```powershell
+.\preflight.ps1   # Windows / PowerShell
+```
 
-- **`compose.yaml`**: images, ports, volumes, healthchecks, and service wiring.
-- **`.env`**: credentials and tunables. Notable variables:
-  - `OLLAMA_CONTEXT_LENGTH` (compose default `131072`) — adjust according to your available VRAM.
-  - `OLLAMA_MAX_LOADED_MODELS` (default `2` — `qwen4:35b-a3b` + `bge-m3`).
-  - `EMBEDDING_ENGINE`, `EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K` — RAG behavior.
-  - `WEBUI_HOST_PORT`, `GRAFANA_USER`, `GRAFANA_PASSWORD`, `KEYCLOAK_ADMIN`, etc.
-
-After changing `.env`, apply with:
 ```bash
+./preflight.sh    # Linux / WSL / Git Bash
+```
+
+### 3. Start the stack
+
+```powershell
 podman compose --env-file .env -f compose.yaml up -d
 ```
 
-## Troubleshooting
+### 4. Download the GGUF models (~70 GB, first run only)
 
-**Ollama not using the GPU:**
-```bash
-podman exec sdd-ollama nvidia-smi
-```
-Ensure the Podman machine has GPU access enabled (`podman machine` WSL backend with NVIDIA drivers available) and that the CDI spec for the GPU exists inside the machine (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, then reinstall with `podman system migrate` if needed).
+The `models-init` service (profile `init`) downloads Muse Glimmer 1.5, Qwen4-35B-A3B, and Ternary Bonsai 2.5 from Hugging Face into the native volume (requires `HF_TOKEN` in `.env`):
 
-**Podman machine runs out of memory:**
-The WSL machine defaults to a small memory allocation; the stack expects plenty of headroom (`shared_buffers=2GB` alone). Increase it:
-```bash
-podman machine set podman-machine-default --memory 16384 --cpus 16
-podman machine stop; podman machine start
+```powershell
+podman compose --env-file .env -f compose.yaml --profile init up models-init
 ```
 
-**Open WebUI stuck on "starting":**
-Open WebUI waits for `ollama-init` (model pull) to complete. Check its logs:
-```bash
-podman compose --env-file .env -f compose.yaml logs ollama-init
+---
+
+## 3. Repository Structure
+
+```text
+sdd-infra/
+|-- compose.yaml                        # Single source of truth - all services, networks, volumes
+|-- .env.example                        # Template for .env (secrets, ports, credentials)
+|-- .env                                # Your local secrets (never committed)
+|-- preflight.ps1 / preflight.sh        # Pre-startup validation (files, .env keys, compose syntax)
+|-- test-models.ps1 / test-models.sh    # Sequential hot-swap benchmark via LiteLLM
+|-- models/
+|   +-- models.ini                      # llama-server --models-preset (models, ctx, offload, sampling)
+|-- configurations/
+|   |-- litellm/config.yaml             # LiteLLM router model definitions + OTel
+|   |-- otel/config.yaml                # OTel Collector pipeline (traces/metrics/logs)
+|   |-- prometheus/prometheus.yml       # Scrape targets (llama.cpp, GPU, node exporters)
+|   |-- grafana/provisioning/           # Auto-provisioned datasources + RTX 3090 dashboard
+|   |   |-- datasources/datasources.yaml
+|   |   +-- dashboards/                 # dashboards.yaml + json/llama-cpp-rtx3090.json
+|   |-- keycloak/realm-sdd.json         # SDD realm, clients, and users
+|   |-- searxng/settings.yml            # Private meta-search engine config
+|   +-- pgadmin_servers.json            # Auto-registered PostgreSQL server in pgAdmin
++-- init-scripts/
+    +-- 01-extensions.sql               # Postgres extensions (pgvector) on first boot
 ```
 
-**Model not found (`qwen4:35b-a3b`):**
-```bash
-podman exec sdd-ollama ollama pull qwen4:35b-a3b
+---
+
+## 4. Architecture Overview
+
+All services run inside a dedicated Podman bridge network (`sdd-net`):
+
+| Layer | Service | Port | Purpose |
+| :--- | :--- | :---: | :--- |
+| **Inference Router** | `sdd-llama-router` (`llama.cpp` CUDA) | `8002` | On-demand model loading & GPU hot-swapping (`--models-max 1`) |
+| **Unified AI Proxy** | `sdd-litellm` | `4000` | Single OpenAI-compatible gateway, `drop_params`, and OTel tracing |
+| **User Interface** | `sdd-openwebui` (`v0.14.3`) | `3000` | Chat, RAG (`bge-m3`), STT (`Whisper`), TTS (`Kokoro`), and MCP tools |
+| **Text-to-Speech** | `kokoro-tts` (CPU) | `8880` | OpenAI-compatible Kokoro TTS endpoint (preserves 100% of VRAM) |
+| **Agent Terminal** | `sdd-open-terminal` | `8001` | Web terminal & ACP agent host for **Cline** (`cline --acp`) |
+| **Identity / SSO** | `sdd-keycloak` (`v26.1`) | `8090` | OpenID Connect authentication provider |
+| **Database & RAG** | `sdd-postgres` (`pgvector` PG17) | `5432` | Application persistence and 1024-dim vector storage (`bge-m3`) |
+| **DB Admin** | `sdd-pgadmin` | `5050` | Web management for PostgreSQL |
+| **Event Bus** | `sdd-nats` (NATS JetStream) | `4222` | Async messaging and event-driven microservices |
+| **Web Search** | `sdd-searxng` | `8080` | Private local meta-search engine for Open WebUI |
+| **Model Downloader** | `sdd-models-init` (profile `init`) | — | One-shot GGUF download from Hugging Face into the models volume |
+| **Observability** | `sdd-otel-collector` | `4317/4318` | OpenTelemetry gRPC/HTTP ingestion pipeline |
+| **Tracing** | `sdd-jaeger` | `16686` | Distributed request traces (Open WebUI -> LiteLLM -> llama.cpp) |
+| **Metrics** | `sdd-prometheus` + `nvidia-gpu-exporter` + `sdd-node-exporter` | `9090` / `9835` / `9100` | Time-series scraping for `llama.cpp`, RTX 3090, and Ryzen 9 7950X telemetry |
+| **Logs** | `sdd-loki` (`v3.3.2`) | `3100` | OTLP log aggregation |
+| **Dashboards** | `sdd-grafana` (`v11.2.0`) | `3001` | Real-time RTX 3090 & LLM throughput dashboards (auto-provisioned) |
+---
+
+## 5. Local LLM Roster & Benchmark Performance
+
+Configured in [`models/models.ini`](./models/models.ini) and stored in the native WSL2 volume `sdd-infra_models_data`:
+
+| Model ID | Architecture & Quantization | Context | Cold Swap + Inference | Prompt Prefill | Generation Speed | Best Use Case |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`muse-glimmer-1.5`** | 30B Hybrid + DFlash Drafter (`UD-Q4_K_XL`) | `131,072` | `16.81 s` | `451.0 tok/s` | **`109.6 tok/s`** | Daily coding in Cline, React Web, and Expo Mobile UI |
+| **`qwen4-35b-a3b`** | 35B MoE + Q8_0 Engram + MTP (`UD-Q4_K_XL`) | `65,536` | `14.83 s` | `77.0 tok/s` | **`47.4 tok/s`** | Complex backend logic (Rust/C#/Java), SQL, debugging |
+| **`ternary-bonsai-2.5-27b`** | 27B 1.58-bit Ternary + MTP (`Q2_0-mtp`) | `262,144` | `7.38 s` | `123.8 tok/s` | **`92.3 tok/s`** | Full-repo analysis, long specs, large OpenAPI contracts |
+
+### Key Hardware Tuning Applied
+
+* **CPU Threading:** `threads = 16` and `threads-batch = 16` matched to the 16 physical Zen 4 cores of the Ryzen 9 7950X (avoiding SMT contention).
+* **Qwen4 Hybrid Offload:** Layers `0..21` + attention kept in the 24 GB VRAM of the RTX 3090; Engram table (`20.75 GB`) and experts `22..39` mapped via `mmap` into the 64 GB DDR5 RAM.
+* **KV Cache Quantization:** `cache-type-k = q8_0` and `cache-type-v = q8_0` with `flash-attn = on` to fit 64k–262k context windows inside 24 GB VRAM without PCIe spill.
+
+---
+
+## 6. Operations & Maintenance Commands
+
+### Start / Stop the Stack
+
+```powershell
+# Start all infrastructure services
+podman compose --env-file .env -f compose.yaml up -d
+
+# Stop all services
+podman compose --env-file .env -f compose.yaml down
 ```
 
-**Reset everything:**
-```bash
-podman compose --env-file .env -f compose.yaml down -v
+### Sync models.ini Changes or Download Models
+
+Whenever `models/models.ini` is updated on Windows, sync it into the native WSL2 volume and reload the router:
+
+```powershell
+podman compose --env-file .env -f compose.yaml --profile init up models-init
+podman restart sdd-llama-router
+Start-Sleep -Seconds 3
+podman restart sdd-litellm
 ```
-> ⚠️ This removes all volumes (`postgres_data`, `ollama_data`, `open_webui_data`, ...), i.e. all data and downloaded models.
+
+### Run Sequential Hot-Swap Benchmark
+
+Benchmarks cold-swap + inference for all three models through LiteLLM (`http://localhost:4000`):
+
+```powershell
+.\test-models.ps1   # Windows / PowerShell
+```
+
+```bash
+./test-models.sh    # Linux / WSL / Git Bash
+```
+
+### Export / Backup the Native Models Volume (~70 GB)
+
+```powershell
+podman volume export sdd-infra_models_data -o models_backup.tar
+```
+---
+
+## 8. Quick Access URLs
+
+| Service | URL |
+| :--- | :--- |
+| Open WebUI | http://localhost:3000 |
+| Grafana Telemetry | http://localhost:3001 (Dashboard: Local LLM -> llama.cpp Router - RTX 3090 Telemetry) |
+| Jaeger Traces | http://localhost:16686 |
+| Prometheus | http://localhost:9090 |
+| LiteLLM API | http://localhost:4000/v1 |
+| Keycloak SSO | http://localhost:8090 |
+| pgAdmin | http://localhost:5050 |
+| SearXNG | http://localhost:8080 |
+| Kokoro TTS | http://localhost:8880 |
+| Open Terminal | http://localhost:8001 |

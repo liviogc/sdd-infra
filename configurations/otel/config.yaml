@@ -1,3 +1,6 @@
+# configurations/otel/config.yaml
+# Compatible with otel/opentelemetry-collector-contrib:0.112.0
+
 receivers:
   otlp:
     protocols:
@@ -7,31 +10,59 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
   batch:
-    timeout: 5s
+    timeout: 2s
+    send_batch_size: 1024
+
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: sdd-local
+        action: upsert
 
 exporters:
+  # Traces -> Jaeger (OTLP gRPC)
   otlp/jaeger:
     endpoint: jaeger:4317
     tls:
       insecure: true
+
+  # Metrics -> Prometheus scrape endpoint
   prometheus:
-    endpoint: "0.0.0.0:8889"
+    endpoint: 0.0.0.0:8889
+    namespace: sdd
+    send_timestamps: true
+    metric_expiration: 60m
+
+  # Logs -> Loki 3.3+ native OTLP HTTP endpoint
   otlphttp/loki:
     endpoint: http://loki:3100/otlp
     tls:
       insecure: true
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
 service:
+  extensions: [health_check]
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, resource, batch]
       exporters: [otlp/jaeger]
+
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, resource, batch]
       exporters: [prometheus]
+
     logs:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlphttp/loki] # Registra o LogsService na porta 4317 e elimina o erro
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlphttp/loki]
